@@ -1,0 +1,410 @@
+version = 1
+
+[[bindings]]
+source = ".cargo/audit.toml"
+target = "Cargo.toml#dependencies.serde_yaml_ng"
+slice = "value"
+sig = "sha256:be9ee1cca3388d3c57ab8b0c5bdec84f"
+snapshot = '"0.10"'
+
+[[bindings]]
+source = ".github/workflows/ci.yml"
+target = "Cargo.toml#package.rust-version"
+slice = "value"
+sig = "sha256:cb6ac31c4face9072451e29329583ba5"
+snapshot = '"1.88"'
+
+[[bindings]]
+source = "README.md"
+target = ".pre-commit-hooks.yaml#[0].id"
+slice = "value"
+sig = "sha256:0194aebcc5a2b27e7d5152efa6772010"
+snapshot = '"claimlock-check"'
+
+[[bindings]]
+source = "README.md"
+target = ".pre-commit-hooks.yaml#[0].pass_filenames"
+slice = "value"
+sig = "sha256:fcbcf165908dd18a9e49f7ff27810176"
+snapshot = "false"
+
+[[bindings]]
+source = "README.md"
+target = "Cargo.toml#package.version"
+slice = "value"
+sig = "sha256:a09e2d94133d00d7d72ce4dcb988afb0"
+snapshot = '"0.3.0"'
+
+[[bindings]]
+source = "README.md"
+target = "docs/architecture.md"
+slice = "exists"
+sig = "sha256:ad5aabc97d88f6e56deaffc34c7a6e29"
+
+[[bindings]]
+source = "README.md"
+target = "skills/claimlock-onboard/SKILL.md"
+slice = "exists"
+sig = "sha256:ad5aabc97d88f6e56deaffc34c7a6e29"
+
+[[bindings]]
+source = "README.md"
+target = "src/cli/mod.rs#Commands"
+slice = "signature"
+sig = "sha256:e794669ece1e98715606d2f35e978269"
+snapshot = """
+#[derive(Debug, Subcommand)]
+enum Commands {
+    #[command(visible_alias = "lint")]
+    Check(CheckArgs),
+
+    Lock(LockArgs),
+
+    Confirm(ConfirmArgs),
+
+    Refs(RefsArgs),
+
+    Status(StatusArgs),
+
+    Init(InitArgs),
+}"""
+
+[[bindings]]
+source = "README.md"
+target = "src/engine/types.rs#DEFAULT_AGENT_SKILL_DIR"
+slice = "value"
+sig = "sha256:a0120db5f0c49e1d982fd9f9e825424f"
+snapshot = '".agents/skills/claimlock"'
+
+[[bindings]]
+source = "README.md"
+target = "src/engine/types.rs#DEFAULT_ONBOARD_SKILL_DIR"
+slice = "value"
+sig = "sha256:9b07b76f54cbb189a13fce528e1063f1"
+snapshot = '".agents/skills/claimlock-onboard"'
+
+[[bindings]]
+source = "README.md"
+target = "src/extractors/languages/mod.rs#LanguageId"
+slice = "signature"
+sig = "sha256:742d34a31f10447d15f3892f7ae158e4"
+snapshot = """
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum LanguageId {
+    Python,
+    TypeScript,
+    Tsx,
+    JavaScript,
+    Go,
+    Rust,
+    Java,
+}"""
+
+[[bindings]]
+source = "README.md"
+target = "src/extractors/mod.rs#default_slice_for"
+slice = "body"
+sig = "sha256:d60c647c59609b2f048e379bbbf26764"
+snapshot = """
+pub fn default_slice_for(rel_path: &str, selector: Option<&str>) -> SliceKind {
+    if selector.is_some() && is_structured_config_path(rel_path) {
+        SliceKind::Value
+    } else {
+        SliceKind::Body
+    }
+}"""
+
+[[bindings]]
+source = "README.md"
+target = "src/extractors/mod.rs#is_structured_config_path"
+slice = "body"
+sig = "sha256:b9d904930355151af2cc5d8e2503d807"
+snapshot = """
+pub fn is_structured_config_path(rel_path: &str) -> bool {
+    matches!(
+        classify_target(rel_path),
+        TargetKind::Structured { .. } | TargetKind::DotEnv
+    )
+}"""
+
+[[bindings]]
+source = "README.md"
+target = "src/models.rs#DEFAULT_MAX_FILE_BYTES"
+slice = "value"
+sig = "sha256:5ef41f8b7e6c978a67f559b7469da1ed"
+snapshot = "8 * 1024 * 1024"
+
+[[bindings]]
+source = "README.md"
+target = "src/models.rs#MAX_ALLOWED_FILE_BYTES"
+slice = "value"
+sig = "sha256:8e7b2bb1c862b7880614c649b91f0411"
+snapshot = "64 * 1024 * 1024"
+
+[[bindings]]
+source = "README.md"
+target = "src/models.rs#SliceKind"
+slice = "signature"
+sig = "sha256:d97a98d50a4cfd2a65a379e6733de8fd"
+snapshot = """
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum SliceKind {
+    Body,
+    Deps,
+    Exists,
+    Signature,
+    Value,
+}"""
+
+[[bindings]]
+source = "README.md"
+target = "src/templates.rs#DEFAULT_CONFIG_TOML"
+slice = "value"
+sig = "sha256:e7677ab6e48f8c8c1db3409b7ea76a48"
+snapshot = """
+r#"[scan]
+include = ["**/*"]
+exclude = ["**/*.min.js", "**/*.min.css", "**/*.bundle.js"]
+respect_gitignore = true
+
+[check]
+fail_on_orphan = true
+fail_on_unlocked = true
+"#"""
+
+[[bindings]]
+source = "deny.toml"
+target = "Cargo.toml#dependencies.serde_yaml_ng"
+slice = "value"
+sig = "sha256:be9ee1cca3388d3c57ab8b0c5bdec84f"
+snapshot = '"0.10"'
+
+[[bindings]]
+source = "docs/architecture.md"
+target = ".pre-commit-hooks.yaml"
+slice = "body"
+sig = "sha256:35ac94049d16af6432f9040406a4898f"
+snapshot = """
+[
+  {
+    "always_run": true,
+    "description": "Verify that documentation, agent instructions, and cross-service comments match their locked AST/config evidence.",
+    "entry": "claimlock check",
+    "id": "claimlock-check",
+    "language": "rust",
+    "name": "claimlock check",
+    "pass_filenames": false
+  }
+]"""
+
+[[bindings]]
+source = "docs/architecture.md"
+target = "src/cli/mod.rs#run_cli"
+slice = "signature"
+sig = "sha256:9e2d34c82f2ba99b6c1c70d67f930e3e"
+snapshot = """
+pub fn run_cli<I, T, W1, W2>(args: I, cwd: &Path, stdout: &mut W1, stderr: &mut W2) -> i32
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString>,
+    W1: Write,
+    W2: Write,"""
+
+[[bindings]]
+source = "docs/architecture.md"
+target = "src/config/mod.rs#MAX_SYMLINK_HOPS"
+slice = "value"
+sig = "sha256:d59eced1ded07f84c145592f65bdf854"
+snapshot = "40"
+
+[[bindings]]
+source = "docs/architecture.md"
+target = "src/config/walk.rs#GIT_TIMEOUT_SECS"
+slice = "value"
+sig = "sha256:624b60c58c9d8bfb6ff1886c2fd605d2"
+snapshot = "30"
+
+[[bindings]]
+source = "docs/architecture.md"
+target = "src/engine/mod.rs#ClaimLockEngine.check"
+slice = "signature"
+sig = "sha256:e3ca4926f3eaee0216591193b6a75fbb"
+snapshot = "pub fn check(&self, opts: &CheckOptions) -> Result<CheckReport, ClaimLockError>"
+
+[[bindings]]
+source = "docs/architecture.md"
+target = "src/engine/types.rs#CheckOptions"
+slice = "signature"
+sig = "sha256:3cb814520ee5184a71c2556d70f2a8c0"
+snapshot = """
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct CheckOptions {
+    pub paths: Vec<String>,
+    pub changed_only: bool,
+    pub base_ref: Option<String>,
+    pub strict: bool,
+    pub fail_on_orphan: Option<bool>,
+    pub fail_on_unlocked: Option<bool>,
+}"""
+
+[[bindings]]
+source = "docs/architecture.md"
+target = "src/extractors/languages/mod.rs#MAX_AST_DEPTH"
+slice = "value"
+sig = "sha256:51e8ea280b44e16934d4d611901f3d3a"
+snapshot = "256"
+
+[[bindings]]
+source = "docs/architecture.md"
+target = "src/extractors/mod.rs#MAX_CACHE_BYTES"
+slice = "value"
+sig = "sha256:8e7b2bb1c862b7880614c649b91f0411"
+snapshot = "64 * 1024 * 1024"
+
+[[bindings]]
+source = "docs/architecture.md"
+target = "src/extractors/mod.rs#compute_sig"
+slice = "body"
+sig = "sha256:eed5f59fe5307bb705170a1b579a9f49"
+snapshot = """
+pub fn compute_sig(canonical: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let digest = Sha256::digest(canonical.as_bytes());
+    let mut hex = String::with_capacity(7 + 32);
+    hex.push_str("sha256:");
+    for &byte in &digest[..16] {
+        hex.push(char::from(HEX[usize::from(byte >> 4)]));
+        hex.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    hex
+}"""
+
+[[bindings]]
+source = "docs/architecture.md"
+target = "src/extractors/structured/mod.rs#MAX_STRUCTURED_BYTES"
+slice = "value"
+sig = "sha256:ce402421c48f4fe300fe5735555b1a71"
+snapshot = "16 * 1024 * 1024"
+
+[[bindings]]
+source = "docs/architecture.md"
+target = "src/extractors/structured/mod.rs#MAX_STRUCTURED_DEPTH"
+slice = "value"
+sig = "sha256:2747b7c718564ba5f066f0523b03e17f"
+snapshot = "128"
+
+[[bindings]]
+source = "docs/architecture.md"
+target = "src/extractors/structured/mod.rs#MAX_STRUCTURED_NODES"
+slice = "value"
+sig = "sha256:47507747ec7ca9fb2b8e3f08e77203a6"
+snapshot = "100_000"
+
+[[bindings]]
+source = "docs/architecture.md"
+target = "src/lockfile.rs#LOCKFILE_VERSION"
+slice = "value"
+sig = "sha256:6b86b273ff34fce19d6b804eff5a3f57"
+snapshot = "1"
+
+[[bindings]]
+source = "docs/architecture.md"
+target = "src/lockfile.rs#save_lockfile"
+slice = "deps"
+sig = "sha256:cf5e7861ca987b0ad37a5d0ab3275d02"
+snapshot = """
+call:*.as_bytes
+call:*.as_file
+call:*.create_new
+call:*.file_type
+call:*.is_file
+call:*.is_symlink
+call:*.join
+call:*.kind
+call:*.make_in
+call:*.map_err
+call:*.open
+call:*.permissions
+call:*.persist
+call:*.prefix
+call:*.replace
+call:*.set_permissions
+call:*.sorted_bindings
+call:*.suffix
+call:*.sync_all
+call:*.write
+call:*.write_all
+call:crate::errors::ClaimLockError::Lockfile
+call:format!
+call:std::fs::File::open
+call:std::fs::OpenOptions::new
+call:std::fs::symlink_metadata
+call:tempfile::Builder::new
+call:toml::to_string_pretty
+import:crate::errors::ClaimLockError
+import:std::fs
+import:std::io::ErrorKind
+import:std::path::Path
+import:tempfile::Builder"""
+
+[[bindings]]
+source = "docs/architecture.md"
+target = "src/models.rs#BindingKey"
+slice = "signature"
+sig = "sha256:29ea97c3f3cedc1fe6cadac0b4e6b4a3"
+snapshot = """
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct BindingKey {
+    pub source: String,
+    pub target: String,
+    pub slice: SliceKind,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
+}"""
+
+[[bindings]]
+source = "docs/architecture.md"
+target = "src/models.rs#SliceKind"
+slice = "signature"
+sig = "sha256:d97a98d50a4cfd2a65a379e6733de8fd"
+snapshot = """
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum SliceKind {
+    Body,
+    Deps,
+    Exists,
+    Signature,
+    Value,
+}"""
+
+[[bindings]]
+source = "src/engine/diff.rs"
+target = "src/extractors/mod.rs#MAX_SNAPSHOT_BYTES"
+slice = "value"
+sig = "sha256:bfa0ec8bdf2946547879d50a68687ea3"
+snapshot = "2048"
+
+[[bindings]]
+source = "src/engine/diff.rs"
+target = "src/extractors/mod.rs#MAX_SNAPSHOT_LINES"
+slice = "value"
+sig = "sha256:d59eced1ded07f84c145592f65bdf854"
+snapshot = "40"
+
+[[bindings]]
+source = "src/templates.rs"
+target = ".github/workflows/ci.yml#jobs.check.steps[0].uses"
+slice = "value"
+sig = "sha256:57215ce366b17a1cadf9c7f20f310eed"
+snapshot = '"actions/checkout@11d5960a326750d5838078e36cf38b85af677262"'
+
+[[bindings]]
+source = "src/templates.rs"
+target = ".github/workflows/ci.yml#jobs.check.steps[1].uses"
+slice = "value"
+sig = "sha256:b49a567a3c363485b18dcde027a63ab0"
+snapshot = '"dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31"'

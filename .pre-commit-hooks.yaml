@@ -1,0 +1,7 @@
+- id: claimlock-check
+  name: claimlock check
+  description: Verify that documentation, agent instructions, and cross-service comments match their locked AST/config evidence.
+  entry: claimlock check
+  language: rust
+  pass_filenames: false
+  always_run: true

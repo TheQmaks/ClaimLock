@@ -1,0 +1,33 @@
+[graph]
+all-features = true
+
+[advisories]
+unmaintained = "all"
+# Exception applies while ClaimLock depends on serde_yaml_ng (remove if migrated to a pure-Rust YAML crate).
+# claimlock: Cargo.toml#dependencies.serde_yaml_ng (value)
+ignore = [
+    { id = "RUSTSEC-2024-0449", reason = "serde_yaml_ng pulls unsafe-libyaml (unmaintained, no CVE); YAML deserialization is bounded by BoundedYamlSeed" },
+]
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+skip = [
+    # Pulled transitively by tempfile/rustix/ignore/winapi-util while clap/anstream uses 0.101.0.
+    { crate = "windows-sys@0.61.2", reason = "transitive split between tempfile/ignore (0.61.2) and clap/anstream (0.101.0)" },
+    # Pulled transitively by windows-sys@0.61.2 while windows-sys@0.101.0 pulls 0.101.0.
+    { crate = "windows-link@0.2.1", reason = "transitive companion of windows-sys@0.61.2 alongside windows-link@0.101.0" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

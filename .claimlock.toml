@@ -1,0 +1,8 @@
+[scan]
+include = ["**/*"]
+exclude = []
+respect_gitignore = true
+
+[check]
+fail_on_orphan = true
+fail_on_unlocked = true

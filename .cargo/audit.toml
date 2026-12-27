@@ -1,0 +1,4 @@
+[advisories]
+# Exception applies while ClaimLock depends on serde_yaml_ng (remove if migrated to a pure-Rust YAML crate).
+# claimlock: Cargo.toml#dependencies.serde_yaml_ng (value)
+ignore = ["RUSTSEC-2024-0449"]

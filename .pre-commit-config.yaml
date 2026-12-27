@@ -1,0 +1,84 @@
+default_install_hook_types: [pre-commit, pre-push]
+
+repos:
+  - repo: local
+    hooks:
+      - id: cargo-fmt
+        name: cargo fmt --check
+        entry: cargo fmt --check
+        language: system
+        files: '(\.rs$|^(Cargo\.(toml|lock)|rustfmt\.toml)$)'
+        pass_filenames: false
+        stages: [pre-commit]
+
+      - id: cargo-clippy
+        name: cargo clippy
+        entry: cargo clippy --locked --all-targets -- -D warnings
+        language: system
+        files: '(\.rs$|^(Cargo\.(toml|lock)|clippy\.toml)$)'
+        pass_filenames: false
+        stages: [pre-commit]
+
+      - id: file-sizes
+        name: make file-sizes
+        entry: make file-sizes
+        language: system
+        files: '^src/.*\.rs$'
+        pass_filenames: false
+        stages: [pre-commit]
+
+      - id: test-layout
+        name: make test-layout
+        entry: make test-layout
+        language: system
+        files: '^(src|tests/unit)/.*\.rs$'
+        pass_filenames: false
+        stages: [pre-commit]
+
+      - id: claimlock-check
+        name: claimlock check --strict
+        entry: cargo run --locked --quiet -- check --strict
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit]
+
+      - id: cargo-doc
+        name: cargo doc
+        entry: env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked
+        language: system
+        files: '(\.rs$|^Cargo\.(toml|lock)$)'
+        pass_filenames: false
+        stages: [pre-push, manual]
+
+      - id: cargo-test
+        name: cargo test
+        entry: cargo test --locked
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+
+      - id: cargo-deny
+        name: cargo deny check
+        entry: cargo deny check
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push, manual]
+
+      - id: cargo-audit
+        name: cargo audit
+        entry: cargo audit --deny warnings
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push, manual]
+
+      - id: cargo-machete
+        name: cargo machete
+        entry: cargo machete
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push, manual]
