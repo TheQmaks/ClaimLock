@@ -4,12 +4,14 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 use super::*;
-use crate::config::{
-    normalize_cli_path, resolve_directive_target_with_cache,
-    resolve_target_for_extraction_with_cache,
-};
+use crate::config::resolve_directive_target_with_cache;
+#[cfg(unix)]
+use crate::config::{normalize_cli_path, resolve_target_for_extraction_with_cache};
+#[cfg(unix)]
 use crate::extractors::ExtractorRegistry;
-use crate::models::{IssueKind, SliceKind};
+use crate::models::IssueKind;
+#[cfg(unix)]
+use crate::models::SliceKind;
 
 #[cfg(unix)]
 #[test]

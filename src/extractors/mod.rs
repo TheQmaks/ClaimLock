@@ -29,7 +29,7 @@ use crate::models::{
     CompactEvidence, DEFAULT_MAX_FILE_BYTES, EvidenceResult, IssueKind, SliceKind,
 };
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use self::io::open_target_file;
 use self::io::{
     check_regular_file_exists, check_regular_file_exists_compact, read_utf8_normalized_with_limit,

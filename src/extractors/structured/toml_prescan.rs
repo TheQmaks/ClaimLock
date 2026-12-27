@@ -441,11 +441,8 @@ impl<'a> TomlPrescanParser<'a> {
             self.check_dot_key(ctx, key.dots, key.aot_extra)?;
         }
         self.consume_if(TomlTok::Ws)?;
-        let closed = if self.consume_if(TomlTok::RBracket)? {
-            !open_is_array || self.consume_if(TomlTok::RBracket)?
-        } else {
-            false
-        };
+        let closed = self.consume_if(TomlTok::RBracket)?
+            && (!open_is_array || self.consume_if(TomlTok::RBracket)?);
         if closed {
             self.state.pending_aot = false;
             self.state.header_segments = key.dots + 1;

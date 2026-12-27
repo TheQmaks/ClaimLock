@@ -565,8 +565,10 @@ fn record_symlink_hop(
             return;
         }
     }
+    #[cfg(not(target_os = "macos"))]
+    let _ = meta;
     #[cfg(not(any(target_os = "macos", windows)))]
-    let _ = (seg, meta);
+    let _ = seg;
     if let Some(posix) = default_hop {
         push_hop_unique(&mut state.symlink_hops, posix);
     }

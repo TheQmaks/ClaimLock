@@ -1,10 +1,14 @@
+#[cfg(unix)]
 use std::fs;
 use std::path::PathBuf;
 
+#[cfg(unix)]
 use tempfile::TempDir;
 
 use super::*;
+#[cfg(unix)]
 use crate::config::gitignore::SafeGitignoreCache;
+#[cfg(unix)]
 use crate::test_support::init_git_repo;
 
 #[cfg(unix)]

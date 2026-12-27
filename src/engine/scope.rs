@@ -185,12 +185,7 @@ struct GitChangedScope {
 }
 
 impl GitChangedScope {
-    #[cfg(test)]
     fn from_paths(paths: BTreeSet<String>) -> Self {
-        Self::from_paths_with_root(paths, None)
-    }
-
-    fn from_paths_with_root(paths: BTreeSet<String>, canonical_root: Option<PathBuf>) -> Self {
         let mut files = BTreeSet::new();
         let mut dirs = HashSet::new();
         for path in paths {
@@ -202,16 +197,20 @@ impl GitChangedScope {
                 files.insert(path);
             }
         }
-        #[cfg(not(target_os = "macos"))]
-        let _ = canonical_root;
         Self {
             files,
             dirs,
             #[cfg(target_os = "macos")]
-            canonical_root,
+            canonical_root: None,
             #[cfg(target_os = "macos")]
             symlink_inodes: OnceLock::new(),
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn with_canonical_root(mut self, canonical_root: PathBuf) -> Self {
+        self.canonical_root = Some(canonical_root);
+        self
     }
 
     fn is_empty(&self) -> bool {
@@ -295,14 +294,13 @@ impl CheckScope {
         let canonical_root =
             fs::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
         let git_changed = if opts.changed_only || opts.base_ref.is_some() {
+            let scope = GitChangedScope::from_paths(list_git_changed_files(
+                repo_root,
+                opts.base_ref.as_deref(),
+            )?);
             #[cfg(target_os = "macos")]
-            let root_opt = Some(canonical_root.clone());
-            #[cfg(not(target_os = "macos"))]
-            let root_opt = None;
-            Some(GitChangedScope::from_paths_with_root(
-                list_git_changed_files(repo_root, opts.base_ref.as_deref())?,
-                root_opt,
-            ))
+            let scope = scope.with_canonical_root(canonical_root.clone());
+            Some(scope)
         } else {
             None
         };
@@ -336,9 +334,16 @@ impl CheckScope {
             scope.contains(source)
                 || scope.contains(target_path)
                 || resolved_target_path.is_some_and(|phys| scope.contains(phys))
-                || symlink_hops
-                    .iter()
-                    .any(|hop| self.path_scope_matches_hop(scope, hop))
+                || symlink_hops.iter().any(|hop| {
+                    #[cfg(target_os = "macos")]
+                    {
+                        self.path_scope_matches_hop(scope, hop)
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    {
+                        scope.contains(hop)
+                    }
+                })
         });
         let git_ok = self.git_changed.as_ref().is_none_or(|changed| {
             changed.contains(source)
@@ -349,22 +354,15 @@ impl CheckScope {
         path_ok && git_ok
     }
 
+    #[cfg(target_os = "macos")]
     fn path_scope_matches_hop(&self, scope: &PathScope, hop: &str) -> bool {
         if scope.contains(hop) {
             return true;
         }
-        #[cfg(target_os = "macos")]
-        {
-            let inodes = self.path_symlink_inodes.get_or_init(|| {
-                collect_macos_symlink_inodes(&self.canonical_root, scope.as_slice().iter())
-            });
-            if !inodes.is_empty()
-                && macos_path_matches_symlink_inode(&self.canonical_root, hop, inodes)
-            {
-                return true;
-            }
-        }
-        false
+        let inodes = self.path_symlink_inodes.get_or_init(|| {
+            collect_macos_symlink_inodes(&self.canonical_root, scope.as_slice().iter())
+        });
+        !inodes.is_empty() && macos_path_matches_symlink_inode(&self.canonical_root, hop, inodes)
     }
 
     /// Returns an empty scan list (`Some(Vec::new())`) when git reports zero changed files,

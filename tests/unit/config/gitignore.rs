@@ -1,4 +1,5 @@
 use std::fs;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 use tempfile::TempDir;

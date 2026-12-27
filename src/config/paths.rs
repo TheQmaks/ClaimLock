@@ -287,24 +287,17 @@ fn normalize_and_validate_segments(
     if raw_path.is_empty() {
         return invalid_err(raw_path, "target path cannot be empty");
     }
+    #[cfg(windows)]
+    let reject_root =
+        raw_path.starts_with('/') || raw_path.starts_with('\\') || is_windows_drive_path(raw_path);
+    #[cfg(not(windows))]
     let reject_root = match mode {
         PathValidationMode::DirectiveTarget => {
             raw_path.starts_with('/')
                 || raw_path.starts_with('\\')
                 || is_windows_drive_path(raw_path)
         }
-        PathValidationMode::WalkedSource => {
-            #[cfg(windows)]
-            {
-                raw_path.starts_with('/')
-                    || raw_path.starts_with('\\')
-                    || is_windows_drive_path(raw_path)
-            }
-            #[cfg(not(windows))]
-            {
-                raw_path.starts_with('/')
-            }
-        }
+        PathValidationMode::WalkedSource => raw_path.starts_with('/'),
     };
     if reject_root {
         return invalid_err(raw_path, "target path must be relative to repository root");
@@ -499,11 +492,15 @@ fn is_safe_path_segment(seg: &OsStr) -> bool {
 
 pub(super) fn is_safe_path_segment_for_mode(seg: &OsStr, mode: PathValidationMode) -> bool {
     let bytes = seg.as_encoded_bytes();
-    if mode == PathValidationMode::DirectiveTarget && is_windows_drive_bytes(bytes) {
-        return false;
-    }
     #[cfg(windows)]
-    if is_windows_drive_bytes(bytes) || has_windows_forbidden_segment_chars(bytes) {
+    {
+        let _ = mode;
+        if is_windows_drive_bytes(bytes) || has_windows_forbidden_segment_chars(bytes) {
+            return false;
+        }
+    }
+    #[cfg(not(windows))]
+    if mode == PathValidationMode::DirectiveTarget && is_windows_drive_bytes(bytes) {
         return false;
     }
     let mut comps = Path::new(seg).components();
