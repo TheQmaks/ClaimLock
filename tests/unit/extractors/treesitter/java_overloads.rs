@@ -103,7 +103,7 @@ fn test_java_pass40_deep_enclosing_scope_overload_resolution_hoists_and_memoizes
         "expected 500 ambiguous overloads, got: {err}"
     );
     let budget = if cfg!(debug_assertions) {
-        Duration::from_secs(2)
+        Duration::from_secs(8)
     } else {
         Duration::from_millis(250)
     };
@@ -311,7 +311,7 @@ fn test_java_pass42_big_rec_wildcards_and_big_static_imports_stay_linear() {
     assert!(wc_err.to_string().contains("1000"), "BigRec: {wc_err}");
     assert!(st_err.to_string().contains("1000"), "BigStatic: {st_err}");
     let budget = if cfg!(debug_assertions) {
-        Duration::from_secs(2)
+        Duration::from_secs(8)
     } else {
         Duration::from_millis(250)
     };

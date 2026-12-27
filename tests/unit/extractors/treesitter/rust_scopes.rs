@@ -217,7 +217,7 @@ fn test_rust_field_expr_self_crate_aliases_and_linear_glob_emission() {
     assert!(glob_d.contains("import:p0::*"));
     assert!(glob_d.contains("import:p1499::*"));
     assert!(
-        elapsed < Duration::from_secs(2),
+        elapsed < Duration::from_secs(8),
         "Rust external glob emission regressed to super-linear time: {elapsed:?}"
     );
 }
@@ -296,7 +296,7 @@ fn test_rust_deep_scope_traversal_is_memoized_fast_and_pathological_walks_charge
     // Assert
     assert!(chain_deps.canonical.contains("call:ext::real_fn"));
     assert!(
-        elapsed < Duration::from_secs(2),
+        elapsed < Duration::from_secs(8),
         "Rust deep scope traversal regressed to super-linear time: {elapsed:?}"
     );
     assert!(

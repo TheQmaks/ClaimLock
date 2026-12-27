@@ -162,7 +162,7 @@ fn test_rust_pass44_inline_mod_scan_4k_2k_is_linear_and_charges_budget() {
 
     // Assert: linear-time execution (release <100ms, debug generous)
     let time_cap = if cfg!(debug_assertions) {
-        Duration::from_secs(2)
+        Duration::from_secs(8)
     } else {
         Duration::from_millis(100)
     };

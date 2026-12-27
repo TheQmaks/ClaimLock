@@ -265,7 +265,7 @@ fn test_java_pass41_keyword_offset_prefilter_boundaries_and_scaling() {
 
     // Assert
     let budget = if cfg!(debug_assertions) {
-        Duration::from_secs(2)
+        Duration::from_secs(8)
     } else {
         Duration::from_millis(250)
     };

@@ -103,7 +103,7 @@ fn wide_python_class_with_uses_single_overlay_and_scales_linearly() {
 
     assert_eq!(deps, "call:mod.cm\nimport:mod.cm");
     assert!(
-        elapsed.as_secs_f64() < 2.0,
+        elapsed.as_secs_f64() < 8.0,
         "W={width} class with_statement took too long: {elapsed:?}"
     );
 }

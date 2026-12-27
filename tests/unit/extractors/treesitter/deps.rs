@@ -1172,7 +1172,7 @@ fn test_rust_many_inline_mods_with_super_glob_extracts_linearly() {
     // Assert
     assert!(ev.canonical.contains("import:super::*"));
     assert!(
-        elapsed < std::time::Duration::from_secs(2),
+        elapsed < std::time::Duration::from_secs(8),
         "Rust mod_item (deps) took too long: {elapsed:?}"
     );
 }

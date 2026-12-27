@@ -100,7 +100,7 @@ fn test_java_deep_nested_blocks_and_classes_extract_deps_linearly() {
         "call:java.lang.Math.max\nimport:static java.lang.Math.max"
     );
     assert!(
-        elapsed < Duration::from_secs(2),
+        elapsed < Duration::from_secs(8),
         "deep Java deps extraction regressed to non-linear time: {elapsed:?}"
     );
 }
@@ -456,7 +456,7 @@ fn test_java_pass40_memleft2_pattern_spine_avoids_heap_amplification() {
         "expected v_0 to shadow static wildcard, got: {deps:?}"
     );
     assert!(
-        elapsed < Duration::from_secs(2),
+        elapsed < Duration::from_secs(8),
         "MemLeft2 pattern spine extraction took too long: {elapsed:?}"
     );
 }

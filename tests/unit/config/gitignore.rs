@@ -662,9 +662,10 @@ fn test_gitignore_pass41_global_empty_override_and_xdg_default_fallbacks() {
     fs::write(home_no_excl.join(".gitconfig"), "[user]\n\tname = Dev\n").unwrap();
     let xdg_excludes = outer.path().join("xdg_excludes");
     fs::write(&xdg_excludes, "*.tmp\n").unwrap();
+    let xdg_excludes_cfg = xdg_excludes.display().to_string().replace('\\', "\\\\");
     fs::write(
         xdg_override.join("git/config"),
-        format!("[core]\n\texcludesFile = {}\n", xdg_excludes.display()),
+        format!("[core]\n\texcludesFile = {xdg_excludes_cfg}\n"),
     )
     .unwrap();
 

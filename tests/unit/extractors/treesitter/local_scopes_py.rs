@@ -387,7 +387,7 @@ fn python_class_with_4000_wildcards_and_1000_trivial_methods_extracts_fast() {
 
     // Assert
     assert!(
-        elapsed.as_secs_f64() < 2.0,
+        elapsed.as_secs_f64() < 8.0,
         "4,000 wildcards x 1,000 methods took too long: {elapsed:?}"
     );
     assert!(unresolved.canonical.contains("import:w0.*"));

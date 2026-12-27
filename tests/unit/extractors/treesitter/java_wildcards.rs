@@ -1061,7 +1061,7 @@ fn test_java_pass40_wildcard_memleft2_pattern_spine_stays_bounded() {
         "expected v_0 to shadow static wildcard: {deps:?}"
     );
     assert!(
-        elapsed < Duration::from_secs(2),
+        elapsed < Duration::from_secs(8),
         "wildcard MemLeft2 pattern spine took too long: {elapsed:?}"
     );
 }

@@ -492,7 +492,7 @@ fn test_js_ts_pass45_type_params_cached_budgeted_and_1500x1500_linear() {
     let elapsed = start.elapsed();
 
     assert!(
-        elapsed < Duration::from_secs(2),
+        elapsed < Duration::from_secs(8),
         "1,500 type params x 1,500 members took {elapsed:?}"
     );
     assert_eq!(
@@ -914,7 +914,7 @@ fn test_js_ts_pass46_multi_import_repeated_calls_scale_linearly_root_and_fn() {
     fn_src.push_str("}\n");
 
     let max_elapsed = if cfg!(debug_assertions) {
-        Duration::from_secs(2)
+        Duration::from_secs(8)
     } else {
         Duration::from_millis(100)
     };

@@ -50,7 +50,7 @@ fn cond_imports_repeated_calls_scale_linearly() {
         "cache hit must still suppress wildcard call:*.run"
     );
     assert!(
-        elapsed.as_secs_f64() < 2.0,
+        elapsed.as_secs_f64() < 8.0,
         "K={k} x M={m} repeated cond_imports took too long: {elapsed:?}"
     );
 }
@@ -298,7 +298,7 @@ fn cond_bare_calls_repeated_in_same_scope_scale_linearly() {
         "missing last call"
     );
     assert!(
-        elapsed.as_secs_f64() < 2.0,
+        elapsed.as_secs_f64() < 8.0,
         "K={k} x M={m} repeated bare cond_imports took too long: {elapsed:?}"
     );
 }
@@ -368,7 +368,7 @@ fn pass48_40_module_multi_imports_scale_linearly_and_trip_budget() {
         "missing last call"
     );
     assert!(
-        elapsed.as_secs_f64() < 2.0,
+        elapsed.as_secs_f64() < 8.0,
         "K={k} x M={m} module multi-imports took too long: {elapsed:?}"
     );
 

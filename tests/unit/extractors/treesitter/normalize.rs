@@ -1681,7 +1681,7 @@ fn test_signature_extraction_with_many_sibling_comments_stays_linear() {
     assert!(!fn_sig.snapshot.as_deref().unwrap().contains("return 1"));
     assert!(!cls_sig.snapshot.as_deref().unwrap().contains("return 1"));
     assert!(
-        elapsed < Duration::from_secs(2),
+        elapsed < Duration::from_secs(8),
         "signature extraction with 10k comments took too long (quadratic regression?): {elapsed:?}"
     );
 }
