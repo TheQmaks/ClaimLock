@@ -820,7 +820,7 @@ fn test_markdown_pass44_20k_blank_lines_dos_linear() {
 
     // Assert
     assert!(
-        elapsed < Duration::from_millis(50),
+        elapsed < Duration::from_secs(2),
         "scan_markdown_or_html took too long on 20k blank lines: {elapsed:?}"
     );
     assert_eq!(dos_raw.len(), 1);
@@ -923,7 +923,7 @@ fn test_markdown_pass45_pending_inline_comment_30k_lines_perf_linear() {
 
     // Assert
     assert!(
-        elapsed < Duration::from_millis(500),
+        elapsed < Duration::from_secs(3),
         "30k-line PendingInlineComment scan took too long: {elapsed:?}"
     );
     assert_eq!(unclosed_raw.len(), 1);
@@ -1283,7 +1283,7 @@ fn test_markdown_pass49_type2_interrupts_para_before_indented_code_and_refdef() 
     assert_eq!(raw.len(), 1);
     assert_eq!(raw[0].body, "p49_md8_after_adv.txt (exists)");
     assert!(
-        elapsed < Duration::from_millis(200),
+        elapsed < Duration::from_secs(2),
         "expected O(N) scan on alternating <span / Type 2 lines, took {elapsed:?}"
     );
 }

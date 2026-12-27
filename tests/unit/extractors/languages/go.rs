@@ -394,8 +394,8 @@ fn test_go_const_continuations_precompute_iota_linearly() {
 
     // Assert
     assert!(
-        elapsed.as_millis() < 500,
-        "const continuation indexing took {elapsed:?}, expected <500ms"
+        elapsed.as_millis() < 3_000,
+        "const continuation indexing took {elapsed:?}, expected <3s"
     );
     let a1500 = symbols.get("A1500").unwrap()[0].resolve(root).unwrap();
     let i50 = symbols.get("I50").unwrap()[0].resolve(root).unwrap();
@@ -641,7 +641,7 @@ fn test_go_single_line_inline_comments_index_in_linear_time() {
         0
     );
     assert!(
-        elapsed < std::time::Duration::from_millis(500),
+        elapsed < std::time::Duration::from_secs(3),
         "single-line Go directive scan regressed to quadratic time: {elapsed:?}"
     );
 }

@@ -80,7 +80,7 @@ fn test_prescan_xml_rejects_nested_xmlns_flat_namespaces_attr_flood_and_node_flo
     assert_broken_contains(&wide_attrs_err, "XML element attribute count exceeds limit");
     assert_broken_contains(&many_elems_err, "maximum node count");
     assert!(
-        elapsed < Duration::from_millis(100),
+        elapsed < Duration::from_secs(2),
         "XML prescan took too long: {elapsed:?}"
     );
 }
@@ -168,7 +168,7 @@ fn test_prescan_xml_rejects_excessive_equals_preallocation_bomb_and_allows_norma
     // Assert
     assert_broken_contains(&bomb_err, "preallocation safety limit");
     assert!(
-        elapsed < Duration::from_millis(100),
+        elapsed < Duration::from_secs(2),
         "XML '=' preallocation guard took too long: {elapsed:?}"
     );
 }

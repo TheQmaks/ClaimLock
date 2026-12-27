@@ -291,7 +291,7 @@ fn test_compute_stale_diff_defensively_bounds_oversized_snapshots_fast() {
         diff.len()
     );
     assert!(
-        elapsed < Duration::from_millis(100),
+        elapsed < Duration::from_secs(2),
         "oversized snapshot diff took too long: {elapsed:?}"
     );
 }

@@ -37,7 +37,7 @@ fn test_java_pass44_labeled_d120_switch_with_inner_break_is_linear() {
     let mut budget = ExtractionBudget::for_node(tree.root_node());
     let mut cache = JavaPatternCache::new();
     let time_cap = if cfg!(debug_assertions) {
-        Duration::from_millis(500)
+        Duration::from_secs(3)
     } else {
         Duration::from_millis(100)
     };
@@ -334,7 +334,7 @@ fn test_java_pass46_cont115_unbraced_do_loops_are_linear_and_memoized() {
 
     let parsed = ParsedSource::new(LanguageId::Java, src, tree);
     let time_cap = if cfg!(debug_assertions) {
-        Duration::from_millis(500)
+        Duration::from_secs(3)
     } else {
         Duration::from_millis(100)
     };

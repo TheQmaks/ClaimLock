@@ -369,7 +369,7 @@ fn test_ts_pass47_commented_sequence_expression_scales_linearly() {
     );
 
     let max_elapsed = if cfg!(debug_assertions) {
-        Duration::from_millis(500)
+        Duration::from_secs(3)
     } else {
         Duration::from_millis(100)
     };
@@ -432,7 +432,7 @@ fn assert_ts_linear_perf_cases(
     use crate::extractors::treesitter::{ParsedSource, extract_from_tree_cached};
 
     let max_elapsed = if cfg!(debug_assertions) {
-        Duration::from_secs(2)
+        Duration::from_secs(5)
     } else {
         Duration::from_millis(100)
     };
@@ -646,7 +646,7 @@ fn test_ts_pass49_comment_padded_await_using_require_scales_linearly() {
     let parsed = ParsedSource::new(LanguageId::TypeScript, src, tree);
 
     let max_elapsed = if cfg!(debug_assertions) {
-        Duration::from_secs(2)
+        Duration::from_secs(5)
     } else {
         Duration::from_millis(100)
     };

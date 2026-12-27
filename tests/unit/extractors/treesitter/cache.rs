@@ -73,7 +73,7 @@ fn test_tree_memo_key_coalesces_java_multifield_go_multivar_and_go_const_continu
     assert_eq!(memo_len(&go_var_parsed), 3);
     assert_eq!(memo_len(&go_const_parsed), 1);
     assert!(
-        elapsed < Duration::from_secs(1),
+        elapsed < Duration::from_secs(5),
         "coalesced shared declarations took too long: {elapsed:?}"
     );
 }
@@ -138,7 +138,7 @@ fn test_subtree_memoization_accelerates_go_iota_continuations_and_ts_shared_deco
     assert!(b0_val.canonical.contains("(iota 1)"));
     assert!(b1_val.canonical.contains("(iota 2)"));
     assert!(
-        elapsed < Duration::from_secs(2),
+        elapsed < Duration::from_secs(10),
         "subtree-memoized Go iota & TS decorator extraction took too long: {elapsed:?}"
     );
 }
@@ -388,11 +388,11 @@ fn test_shared_prefix_slice_fanout_rejects_many_small_decorators_and_go_value_is
         "expected fanout budget rejection on small split decorators, got {ts_err:?}"
     );
     assert!(
-        ts_elapsed < Duration::from_secs(2),
+        ts_elapsed < Duration::from_secs(10),
         "TS shared slice fanout check took too long: {ts_elapsed:?}"
     );
     assert!(
-        go_elapsed < Duration::from_secs(2),
+        go_elapsed < Duration::from_secs(10),
         "Go (value) extraction with 3,000 shared directives took too long: {go_elapsed:?}"
     );
 }

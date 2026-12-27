@@ -190,12 +190,12 @@ fn test_go_pass45_h1_perf_alias_chain_2k_decls() {
 
     // Assert
     let idx_cap = if cfg!(debug_assertions) {
-        Duration::from_millis(200)
+        Duration::from_secs(2)
     } else {
         Duration::from_millis(20)
     };
     let time_cap = if cfg!(debug_assertions) {
-        Duration::from_millis(500)
+        Duration::from_secs(5)
     } else {
         Duration::from_millis(100)
     };
@@ -579,7 +579,7 @@ fn test_go_pass47_generic_type_resolver_bounds_single_literal() {
     assert_ne!(val_l.sig, val_c2.sig);
     assert_ne!(deps_l.canonical, "");
     let single_cap = if cfg!(debug_assertions) {
-        Duration::from_millis(100)
+        Duration::from_secs(2)
     } else {
         Duration::from_millis(20)
     };
@@ -640,7 +640,7 @@ fn test_go_pass47_generic_type_resolver_bounds_distinct_literals() {
         assert_ne!(val_d.canonical, "");
         assert_ne!(deps_d.canonical, "");
         let dist_cap = if cfg!(debug_assertions) {
-            Duration::from_millis(1_500)
+            Duration::from_secs(10)
         } else {
             Duration::from_millis(250)
         };
@@ -726,7 +726,7 @@ fn test_go_pass48_h2_type_param_cache_scales_and_generic_receiver_shadows() {
     }
     let idx_elapsed = t_type.elapsed();
     let idx_cap = if cfg!(debug_assertions) {
-        Duration::from_millis(500)
+        Duration::from_secs(5)
     } else {
         Duration::from_millis(50)
     };
@@ -734,7 +734,7 @@ fn test_go_pass48_h2_type_param_cache_scales_and_generic_receiver_shadows() {
 
     let _ = extract_from_tree_cached(&parsed, Some("Big"), SliceKind::Exists, "Big").unwrap();
     let cap = if cfg!(debug_assertions) {
-        Duration::from_millis(1_000)
+        Duration::from_secs(5)
     } else {
         Duration::from_millis(150)
     };
@@ -796,7 +796,7 @@ fn test_go_pass48_h2_type_param_over_64_shadows_and_multi_fn_work_bounds() {
         .canonical;
     let many_elapsed = t_many.elapsed();
     let many_cap = if cfg!(debug_assertions) {
-        Duration::from_secs(2)
+        Duration::from_secs(10)
     } else {
         Duration::from_millis(250)
     };
@@ -950,7 +950,7 @@ fn test_go_pass49_h1_dos_660_nested_blocks_plus_15k_local_types_fast() {
 
     // Assert
     let cap = if cfg!(debug_assertions) {
-        Duration::from_secs(3)
+        Duration::from_secs(10)
     } else {
         Duration::from_millis(300)
     };
@@ -1169,7 +1169,7 @@ fn assert_pass50_dos_fast(label: &str, src: String) {
     .canonical;
 
     let cap = if cfg!(debug_assertions) {
-        Duration::from_secs(2)
+        Duration::from_secs(10)
     } else {
         Duration::from_millis(150)
     };

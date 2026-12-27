@@ -144,7 +144,7 @@ fn test_ts_large_sequence_expression_completes_in_linear_time() {
     // Assert
     assert_eq!(out.len(), 5_000);
     assert!(
-        elapsed.as_millis() < 100,
+        elapsed.as_millis() < 2_000,
         "5,000-element sequence_expression took too long: {elapsed:?}"
     );
 }

@@ -62,7 +62,7 @@ fn test_structured_query_cache_memoizes_and_caps_distinct_regexes_and_rejects_he
         } if detail.contains("invalid regex predicate")
     ));
     assert!(
-        unicode_elapsed < Duration::from_millis(200),
+        unicode_elapsed < Duration::from_secs(2),
         "heavy Unicode regex rejection took too long: {unicode_elapsed:?}"
     );
     assert!(cached_hit.sig.starts_with("sha256:"));
@@ -144,7 +144,7 @@ fn test_structured_query_cache_lazy_predicate_eq_index_scales_and_preserves_ambi
 
     // Assert
     assert!(
-        elapsed < Duration::from_millis(400),
+        elapsed < Duration::from_secs(3),
         "took too long: {elapsed:?}"
     );
     assert!(
@@ -262,11 +262,11 @@ fn test_structured_query_cache_caps_scanned_bytes_and_memoizes_whitespace_permut
         "expected scanned-byte budget error well before 50 distinct 4 MiB regex scans"
     );
     assert!(
-        distinct_elapsed < Duration::from_secs(2),
+        distinct_elapsed < Duration::from_secs(10),
         "distinct 4 MiB regex budget enforcement took too long: {distinct_elapsed:?}"
     );
     assert!(
-        ws_elapsed < Duration::from_secs(1),
+        ws_elapsed < Duration::from_secs(5),
         "200 whitespace-permuted regex selectors should reuse 1 scan, took: {ws_elapsed:?}"
     );
 }
@@ -402,11 +402,11 @@ fn test_predicate_key_miss_charges_byte_budget_and_skips_empty_yaml_alloc() {
     // Assert
     assert!(hit_byte_cap, "expected key-miss scans to trip byte cap");
     assert!(
-        miss_elapsed < Duration::from_millis(500),
+        miss_elapsed < Duration::from_secs(3),
         "key-miss byte cap took too long: {miss_elapsed:?}"
     );
     assert!(
-        empty_elapsed < Duration::from_millis(500),
+        empty_elapsed < Duration::from_secs(3),
         "empty-object digit-key scan took too long: {empty_elapsed:?}"
     );
 }

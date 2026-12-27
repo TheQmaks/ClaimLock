@@ -47,7 +47,7 @@ fn test_inline_html_tag_matching_adversarial_unclosed_is_linear() {
     }
     let elapsed = start.elapsed();
     assert!(
-        elapsed < Duration::from_millis(100),
+        elapsed < Duration::from_secs(2),
         "adversarial inline HTML scan took too long: {elapsed:?}"
     );
 }

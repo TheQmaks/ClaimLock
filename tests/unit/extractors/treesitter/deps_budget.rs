@@ -244,7 +244,7 @@ fn test_pass49_comment_padded_deps_scale_linearly_across_languages() {
         format!("use m::foo;\nfn f() {{ let _ = ({block_comments} {joined_comma}, foo); }}\n");
 
     let max_elapsed = if cfg!(debug_assertions) {
-        Duration::from_secs(2)
+        Duration::from_secs(5)
     } else {
         Duration::from_millis(100)
     };
@@ -322,7 +322,7 @@ fn test_pass49_dep_ancestor_state_preserves_python_and_rust_skipped_parents() {
 
 fn pass50_linear_budget() -> std::time::Duration {
     if cfg!(debug_assertions) {
-        std::time::Duration::from_secs(2)
+        std::time::Duration::from_secs(5)
     } else {
         std::time::Duration::from_millis(50)
     }

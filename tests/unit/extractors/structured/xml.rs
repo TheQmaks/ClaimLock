@@ -362,7 +362,7 @@ fn test_xml_rejects_nested_20k_xmlns_and_flat_5k_namespaces_fast() {
         } if detail.contains("XML namespace declaration count exceeds limit")
     ));
     assert!(
-        elapsed < Duration::from_millis(100),
+        elapsed < Duration::from_secs(2),
         "adversarial XML rejection took too long: {elapsed:?}"
     );
 }

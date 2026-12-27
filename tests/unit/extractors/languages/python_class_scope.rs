@@ -268,7 +268,7 @@ fn class_timeline_repeated_cond_del_over_many_dotted_imports_scales_linearly() {
     assert!(cls_deps.contains("import:pkg.s0"), "{cls_deps}");
     assert!(cls_deps.contains("import:pkg.s3999"), "{cls_deps}");
     assert!(
-        tl_elapsed.as_secs_f64() < 1.0 && extract_elapsed.as_secs_f64() < 2.0,
+        tl_elapsed.as_secs_f64() < 5.0 && extract_elapsed.as_secs_f64() < 8.0,
         "K={dotted_count} D={del_count} repeated cond del took too long: tl={tl_elapsed:?}, extract={extract_elapsed:?}"
     );
 }

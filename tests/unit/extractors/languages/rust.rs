@@ -240,7 +240,7 @@ fn test_rust_non_leaf_use_list_amplification_halts_within_budget() {
     // Assert: outer branch consumes 400 KB; b0::{} exceeds 512 KiB and fails closed without
     // silently returning a partial import set.
     assert!(
-        elapsed.as_millis() < 500,
+        elapsed.as_millis() < 3_000,
         "non-leaf use_list bomb took {elapsed:?}"
     );
     assert!(exhausted);

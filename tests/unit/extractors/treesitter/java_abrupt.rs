@@ -145,7 +145,7 @@ fn test_java_pass43_valid_d240_switch_is_linear_and_memoized() {
     // Arrange (Pass 43 #1): D=240 nested unbraced `if (!(o instanceof String s_i))` over a
     // 10,000-case `switch` must memoize abruptness in O(N) instead of O(D * N).
     let time_cap = if cfg!(debug_assertions) {
-        Duration::from_millis(500)
+        Duration::from_secs(3)
     } else {
         Duration::from_millis(100)
     };

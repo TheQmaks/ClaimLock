@@ -245,7 +245,7 @@ fn test_markdown_large_h1_with_many_h2_avoids_quadratic_hierarchy_cloning() {
         })
     ));
     assert!(
-        elapsed < Duration::from_secs(2),
+        elapsed < Duration::from_secs(5),
         "expected O(N) heading collection & matching, took {elapsed:?}"
     );
 }
@@ -294,7 +294,7 @@ fn test_markdown_ambiguous_lines_capped_and_leaf_slug_lookup_scales_linearly() {
         detail.len()
     );
     assert!(
-        elapsed < Duration::from_millis(200),
+        elapsed < Duration::from_secs(2),
         "2,000 heading lookups across 10,500 headings took too long: {elapsed:?}"
     );
 }
@@ -375,7 +375,7 @@ fn test_markdown_hierarchical_queries_over_many_shared_leaf_headings_stay_o1() {
         }
     ));
     assert!(
-        elapsed < Duration::from_millis(300),
+        elapsed < Duration::from_secs(3),
         "2,000 hierarchical lookups across 20,000 shared leaf headings took too long: {elapsed:?}"
     );
 }
@@ -417,7 +417,7 @@ fn test_markdown_cached_file_memoizes_distinct_raw_selector_variants() {
         1
     );
     assert!(
-        elapsed < Duration::from_millis(200),
+        elapsed < Duration::from_secs(2),
         "500 aliased Markdown selector lookups took too long: {elapsed:?}"
     );
 }

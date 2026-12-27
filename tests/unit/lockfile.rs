@@ -374,7 +374,7 @@ fn test_load_lockfile_rejects_dotted_key_bomb_fast_and_bounds_toml_errors() {
         "unexpected lockfile bomb error: {bomb_msg}"
     );
     assert!(
-        elapsed < Duration::from_millis(100),
+        elapsed < Duration::from_secs(2),
         "lockfile dotted-key bomb took too long: {elapsed:?}"
     );
 

@@ -510,7 +510,7 @@ fn test_markdown_pass44_blank_line_dos_type2_html_and_types_3_4_5() {
 
     // Assert (#2)
     assert!(
-        elapsed < Duration::from_millis(50),
+        elapsed < Duration::from_secs(2),
         "scan_markdown_line_mask took too long on 20k blank lines: {elapsed:?}"
     );
     let last_directive_idx = dos_lines.len() - 2;

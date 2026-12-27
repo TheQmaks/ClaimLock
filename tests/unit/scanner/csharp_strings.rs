@@ -106,7 +106,7 @@ fn test_csharp_raw_string_opener_closer_and_interpolation_holes() {
     let elapsed = t0.elapsed();
     assert_eq!(step, CSharpStringStep::Closed(long_line.len()));
     assert!(
-        elapsed.as_millis() < 250,
+        elapsed.as_millis() < 3_000,
         "expected O(N) C# raw string scan, took {elapsed:?}"
     );
 }

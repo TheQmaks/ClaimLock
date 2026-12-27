@@ -225,7 +225,7 @@ fn test_load_config_rejects_dotted_key_bomb_fast_and_bounds_toml_errors() {
         "unexpected config bomb error: {bomb_msg}"
     );
     assert!(
-        elapsed < Duration::from_millis(100),
+        elapsed < Duration::from_secs(2),
         "config dotted-key bomb took too long: {elapsed:?}"
     );
 

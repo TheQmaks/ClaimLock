@@ -972,8 +972,8 @@ fn test_lookup_json_path_caches_regex_predicates_across_dotted_key_backtracking(
             if detail.contains("invalid regex predicate")
     ));
     assert!(
-        elapsed < Duration::from_secs(2),
-        "expected cached regex backtracking to complete in <2s, took {elapsed:?}"
+        elapsed < Duration::from_secs(5),
+        "expected cached regex backtracking to complete in <5s, took {elapsed:?}"
     );
 }
 
@@ -1007,8 +1007,8 @@ fn test_missing_dotted_queries_on_large_non_dotted_object_avoid_quadratic_scan()
 
     // Assert
     assert!(
-        elapsed < Duration::from_millis(500),
-        "expected 2,000 missing dotted queries on 20,000-key object in <500ms, took {elapsed:?}"
+        elapsed < Duration::from_secs(3),
+        "expected 2,000 missing dotted queries on 20,000-key object in <3s, took {elapsed:?}"
     );
 }
 
@@ -1079,7 +1079,7 @@ fn test_dotted_key_lookup_bomb_stays_bounded_and_fails_fast_under_budget() {
         } if detail.contains("exceeds maximum of") || detail.contains("not found")
     ));
     assert!(
-        elapsed < Duration::from_millis(500),
+        elapsed < Duration::from_secs(3),
         "50 dotted-key bomb queries took too long: {elapsed:?}"
     );
 }

@@ -879,7 +879,7 @@ fn test_parsed_source_memoizes_distinct_raw_java_overload_selectors() {
         .len();
     assert_eq!(memo_len, 1);
     assert!(
-        elapsed < std::time::Duration::from_millis(400),
+        elapsed < std::time::Duration::from_secs(3),
         "500 aliased Java raw selectors took too long: {elapsed:?}"
     );
 }

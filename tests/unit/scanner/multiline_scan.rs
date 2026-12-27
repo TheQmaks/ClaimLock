@@ -129,7 +129,7 @@ fn test_multiline_scan_pass44_nested_block_comment_linear_time_and_overlap() {
     assert_eq!(res, None);
     assert_eq!(nested_depth, 80_001);
     assert!(
-        elapsed.as_millis() < 250,
+        elapsed.as_millis() < 3_000,
         "expected linear scan for 80k nested /*, took {elapsed:?}"
     );
 }

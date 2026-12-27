@@ -1216,7 +1216,10 @@ fn test_case_mismatched_target_path_fails_closed_as_broken_and_still_blocks_esca
         "Wrong case. <!-- claimlock: Src/Mod.py#f (body) -->\n",
     )
     .unwrap();
+    #[cfg(unix)]
     let engine = ClaimLockEngine::new(repo.clone());
+    #[cfg(not(unix))]
+    let engine = ClaimLockEngine::new(repo);
 
     // Act
     let lock_rep = engine.lock(&default_prune_lock()).unwrap();

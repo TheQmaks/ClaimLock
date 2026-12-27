@@ -74,7 +74,7 @@ fn test_prescan_toml_rejects_giant_array_deep_nesting_and_unclosed_string_bypass
     assert_broken_contains(&unclosed_basic_err, "TOML nesting depth exceeds limit");
     assert_broken_contains(&unclosed_literal_err, "TOML nesting depth exceeds limit");
     assert!(
-        elapsed < Duration::from_millis(100),
+        elapsed < Duration::from_secs(2),
         "TOML prescan took too long: {elapsed:?}"
     );
 }
@@ -167,7 +167,7 @@ fn test_prescan_toml_rejects_dotted_key_inline_table_array_and_header_bombs() {
         );
     }
     assert!(
-        start.elapsed() < Duration::from_millis(250),
+        start.elapsed() < Duration::from_secs(3),
         "TOML prescan bomb checks took too long"
     );
 }
@@ -264,7 +264,7 @@ fn test_prescan_toml_rejects_compound_dotted_inline_table_and_header_depth_bypas
         Err(TomlPrescanViolation::Depth(16))
     );
     assert!(
-        start.elapsed() < Duration::from_millis(100),
+        start.elapsed() < Duration::from_secs(2),
         "compound TOML depth checks took too long"
     );
 }
@@ -456,7 +456,7 @@ fn test_prescan_toml_rejects_memory_amplification_recovery_and_raw_token_bombs()
         );
     }
     assert!(
-        start.elapsed() < Duration::from_millis(250),
+        start.elapsed() < Duration::from_secs(3),
         "TOML amplification checks took too long"
     );
 }

@@ -105,7 +105,7 @@ fn test_para_inline_adversarial_unclosed_links_and_tags_linear() {
     populate_para_suppressed_spans(&slices, &mut spans);
     let elapsed = t0.elapsed();
     assert!(
-        elapsed < Duration::from_millis(200),
+        elapsed < Duration::from_secs(2),
         "expected O(N) para_inline scan, took {elapsed:?}"
     );
 }

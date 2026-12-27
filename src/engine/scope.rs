@@ -233,19 +233,20 @@ impl GitChangedScope {
     }
 
     fn matches_hop(&self, hop: &str) -> bool {
-        if self.contains(hop) {
-            return true;
-        }
         #[cfg(target_os = "macos")]
-        if let Some(root) = self.canonical_root.as_deref() {
-            let inodes = self
-                .symlink_inodes
-                .get_or_init(|| collect_macos_symlink_inodes(root, self.files.iter()));
-            if !inodes.is_empty() && macos_path_matches_symlink_inode(root, hop, inodes) {
-                return true;
-            }
+        {
+            self.contains(hop)
+                || self.canonical_root.as_deref().is_some_and(|root| {
+                    let inodes = self
+                        .symlink_inodes
+                        .get_or_init(|| collect_macos_symlink_inodes(root, self.files.iter()));
+                    !inodes.is_empty() && macos_path_matches_symlink_inode(root, hop, inodes)
+                })
         }
-        false
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.contains(hop)
+        }
     }
 }
 
