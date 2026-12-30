@@ -1287,3 +1287,39 @@ fn test_markdown_pass49_type2_interrupts_para_before_indented_code_and_refdef() 
         "expected O(N) scan on alternating <span / Type 2 lines, took {elapsed:?}"
     );
 }
+
+#[test]
+fn test_markdown_claim_text_for_gfm_table_row_and_blank_separated_before_heading() {
+    // Arrange
+    let dir = TempDir::new().unwrap();
+    fs::write(
+        dir.path().join("table_and_tabs.md"),
+        concat!(
+            "| Guardrail class | Description |\n",
+            "|:---|:---|\n",
+            "| `JsonExtractorOutputGuardrail` | Uses Jackson ObjectMapper to parse JSON. |\n",
+            "<!-- claimlock: src/guardrail.java (deps) -->\n\n",
+            "### Executable directory\n\n",
+            "=== \"Windows\"\n\n",
+            "    1. `%USERPROFILE%\\.local\\bin`\n\n",
+            "<!-- claimlock: crates/uv-dirs/src/lib.rs#user_executable_directory (body) -->\n\n",
+            "## Types of data\n\n",
+            "<!-- claimlock: src/direct_heading.rs (exists) -->\n",
+            "## Direct Heading Target\n",
+        ),
+    )
+    .unwrap();
+
+    // Act
+    let res = scan_file(dir.path(), "table_and_tabs.md").unwrap();
+
+    // Assert
+    assert_eq!(res.errors, Vec::new());
+    assert_eq!(res.directives.len(), 3);
+    assert_eq!(
+        res.directives[0].claim_text,
+        "| `JsonExtractorOutputGuardrail` | Uses Jackson ObjectMapper to parse JSON. |"
+    );
+    assert_eq!(res.directives[1].claim_text, "=== \"Windows\"");
+    assert_eq!(res.directives[2].claim_text, "## Direct Heading Target");
+}

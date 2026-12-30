@@ -51,7 +51,11 @@ Pick the smallest slice that proves the claim:
 | Imported modules or called functions/methods | `deps` |
 | Specific internal logic or string literal in a function | `body` (or pair with config `value`) |
 
-Prefer stable selectors when binding lists, XML configs, JS/TS defaults, or overloaded APIs:
+Prefer stable selectors when binding dependencies, Python defaults, Rust traits, lists, XML configs, JS/TS defaults, or overloaded APIs:
+- For specific library/package dependency claims, use `[dep="pkg"]` or `[dep~="regex"]` with `(exists)` or `(deps)` (`provider.rs#[dep="pubgrub"] (exists)`, `responses.py#[dep="starlette.responses"] (deps)`, `run.rs#run[dep="dotenvy"] (exists)`) rather than locking every unrelated import in the file.
+- In Python, bind individual function/method parameters directly (`app.py#FastAPI.__init__.docs_url (value)`) instead of locking a 30-parameter constructor `(signature)`.
+- In Rust, both `.` and `::` paths work (`EnvVars::API_URL`, `ImplName::FromStr::from_str`), and unambiguous trait-impl methods resolve via `#Type.method` / `#Type::method`.
+- In `.mdx` files, use JSX comments `{/* claimlock: ... */}` rather than HTML comments `<!-- ... -->`.
 - In YAML/TOML/JSON/XML lists, use keyed or regex predicates (`steps[id="coverage-html"].with.path`, `steps[name="Set up Bun"].uses`, `dependency[artifactId="junit"].version`, `dependency-groups.dev[~="^prek\\b"]`) instead of brittle positional `[0]` indices. Maven/XML dotted keys work unquoted (`pom.xml#project.properties.maven.compiler.release`) or bracketed.
 - In JS/TS, bind default exports (`export default defineConfig(...)`, `export default function()`, `export { foo as default }`) using `#default`.
 - In Java, disambiguate overloaded methods/constructors or field-method collisions with parameter types (`Gson.fromJson(Reader, Type)`, `Gson.excluder()`), or use `(exists)` when checking presence only.

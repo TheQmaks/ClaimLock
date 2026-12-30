@@ -1551,3 +1551,75 @@ fn test_scoped_check_and_refs_with_parent_dir_keep_logical_symlink_for_broken_tr
     assert_eq!(root_refs.len(), 1);
     assert_eq!(sub_refs, root_refs);
 }
+
+#[test]
+fn test_refs_rust_colon_paths_and_trait_impl_selectors() {
+    // Arrange
+    let dir = TempDir::new().unwrap();
+    fs::create_dir_all(dir.path().join("src")).unwrap();
+    fs::create_dir_all(dir.path().join("docs")).unwrap();
+    fs::write(
+        dir.path().join("src/env.rs"),
+        concat!(
+            "pub struct EnvVars;\n",
+            "impl EnvVars { pub const API_URL: &'static str = \"https://api.example\"; }\n",
+            "pub mod nested {\n",
+            "    pub struct ImplName;\n",
+            "    impl core::str::FromStr for ImplName {\n",
+            "        type Err = ();\n",
+            "        fn from_str(_s: &str) -> Result<Self, ()> { Ok(Self) }\n",
+            "    }\n",
+            "}\n",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("docs/rust.md"),
+        concat!(
+            "Const. <!-- claimlock: src/env.rs#EnvVars::API_URL (value) -->\n",
+            "Trait. <!-- claimlock: src/env.rs#nested::ImplName::FromStr.from_str (body) -->\n",
+        ),
+    )
+    .unwrap();
+    let engine = ClaimLockEngine::new(dir.path().to_path_buf());
+    engine.lock(&default_prune_lock()).unwrap();
+
+    // Act & Assert: `::` vs `.` and trait-omitted queries match in non-exact mode
+    assert_eq!(
+        engine
+            .refs("src/env.rs#EnvVars.API_URL", false)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        engine
+            .refs("src/env.rs#nested::ImplName::from_str", false)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        engine
+            .refs("src/env.rs#nested.ImplName.from_str", false)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(target_matches_query(
+        "src/env.rs#ImplName::FromStr::from_str",
+        "src/env.rs",
+        Some("ImplName.from_str"),
+        false,
+    ));
+    assert!(!target_matches_query(
+        "src/env.rs#mod_a::mod_b::func",
+        "src/env.rs",
+        Some("mod_a::func"),
+        false,
+    ));
+    assert_eq!(
+        engine.refs("src/env.rs#EnvVars.API_URL", true).unwrap(),
+        Vec::new()
+    );
+}

@@ -15,15 +15,20 @@ use super::normalize_delim::{
 };
 pub(super) use super::normalize_helpers::NormFragment;
 use super::normalize_helpers::{
-    StripChildrenPolicy, canonicalize_plain_string, find_python_docstring_id,
-    is_atomic_literal_node, is_callable_with_body, is_java_field_declarator,
-    is_java_initializer_block, is_java_member_container, is_java_private_member,
-    is_plain_quote_language, is_whitespace_sensitive_leaf, normalize_jsx_text,
-    python_debug_interpolation_prefix, strip_children_policy, strip_rust_macro_sep_trivia,
+    StripChildrenPolicy, canonicalize_plain_string, emit_go_comment_token,
+    find_python_docstring_id, is_atomic_literal_node, is_callable_with_body,
+    is_java_field_declarator, is_java_initializer_block, is_java_member_container,
+    is_java_private_member, is_jsx_attr_string, is_plain_quote_language,
+    is_whitespace_sensitive_leaf, normalize_jsx_text, python_debug_interpolation_prefix,
+    strip_children_policy, strip_outer_quotes, strip_rust_macro_sep_trivia,
+};
+use super::py_signature::{
+    SigMode, build_py_annotated_tokens, build_py_union_tokens, is_py_union_type_node,
+    split_py_annotated_doc,
 };
 use super::{
-    AstVisitCharger, ExtractionBudget, ParsedSource, SubtreeNormKey, is_go_compiler_directive,
-    is_js_ts_language, js_export_specifier_source,
+    AstVisitCharger, ExtractionBudget, ParsedSource, SubtreeNormKey, is_js_ts_language,
+    js_export_specifier_source,
 };
 
 #[derive(Clone, Copy)]
@@ -58,7 +63,7 @@ impl<'a> NormSink<'a> {
 struct NormContext<'a> {
     src: &'a [u8],
     spec: LanguageSpec,
-    signature_mode: bool,
+    sig_mode: SigMode,
     strip_callable_bodies: bool,
     iota_mode: IotaMode,
     go_import_map: Option<&'a BTreeMap<String, String>>,
@@ -81,7 +86,7 @@ impl<'a> NormContext<'a> {
         Self {
             src: parsed.source_bytes(),
             spec: parsed.spec(),
-            signature_mode: false,
+            sig_mode: SigMode::Body,
             strip_callable_bodies: false,
             iota_mode: IotaMode::None,
             go_import_map,
@@ -145,7 +150,7 @@ fn normalize_subtree_cached(
     }
     let go_types = OnceCell::new();
     let ctx = NormContext {
-        signature_mode: opts.signature_mode,
+        sig_mode: SigMode::from_flag(opts.signature_mode),
         iota_mode: if track_iota {
             IotaMode::Template
         } else {
@@ -193,7 +198,7 @@ pub(super) fn normalize_symbol_cst_cached(
     let spec = parsed.spec();
     let go_types = OnceCell::new();
     let prefix_ctx = NormContext {
-        signature_mode: strip_fn_bodies,
+        sig_mode: SigMode::from_flag(strip_fn_bodies),
         ..NormContext::root(parsed, go_import_map, &go_types, target_label)
     };
     let main_ctx = NormContext {
@@ -304,7 +309,13 @@ fn emit_norm_node_with_iota(
     sink.visits.tick()?;
 
     if ctx.spec.comment_kinds.contains(&node.kind()) {
-        emit_go_comment_token(node, ctx, &mut sink.out);
+        emit_go_comment_token(
+            node,
+            ctx.spec.id,
+            ctx.src,
+            ctx.go_cgo_comments,
+            &mut sink.out,
+        );
         return Ok(());
     }
 
@@ -324,7 +335,10 @@ fn emit_norm_node_with_iota(
         return Ok(());
     }
 
-    if emit_jsx_attr_string(node, ctx, depth, &mut sink.out) {
+    if is_jsx_attr_string(node, ctx.spec.id, ctx.parent_kind, depth)
+        && let Some(inner) = strip_outer_quotes(node_text(node, ctx.src))
+    {
+        sink.out.push(format!("(jsx_string {inner:?})"));
         return Ok(());
     }
 
@@ -357,64 +371,24 @@ fn emit_norm_node_with_iota(
         return Ok(());
     }
 
-    if ctx.signature_mode
-        && ctx.spec.id == LanguageId::Go
-        && node.kind() == "qualified_type"
-        && let Some(import_map) = ctx.go_import_map
-    {
-        return emit_go_qualified_type_canonical(node, ctx, import_map, depth, sink);
-    }
-
-    if ctx.signature_mode
-        && ctx.spec.id == LanguageId::Java
-        && matches!(node.kind(), "modifiers" | "annotated_type")
-    {
-        return emit_java_modifiers_canonical(node, ctx, depth, sink);
+    if ctx.sig_mode.is_signature() {
+        match ctx.spec.id {
+            LanguageId::Go if node.kind() == "qualified_type" => {
+                if let Some(import_map) = ctx.go_import_map {
+                    return emit_go_qualified_type_canonical(node, ctx, import_map, depth, sink);
+                }
+            }
+            LanguageId::Python if try_emit_py_signature_type(node, ctx, depth, sink)? => {
+                return Ok(());
+            }
+            LanguageId::Java if matches!(node.kind(), "modifiers" | "annotated_type") => {
+                return emit_java_modifiers_canonical(node, ctx, depth, sink);
+            }
+            _ => {}
+        }
     }
 
     emit_norm_composite(node, ctx, depth, sink)
-}
-
-// Per the JSX spec (`JSXStringCharacters`), backslashes inside JSX attribute strings are
-// literal characters, not JS escape prefixes; preserve inner bytes verbatim while keeping
-// single/double outer quote style formatter-invariant.
-fn emit_jsx_attr_string(
-    node: Node<'_>,
-    ctx: NormContext<'_>,
-    depth: usize,
-    out: &mut Vec<String>,
-) -> bool {
-    let in_jsx_attr = if depth > 0 {
-        ctx.parent_kind == Some("jsx_attribute")
-    } else {
-        node.parent().is_some_and(|p| p.kind() == "jsx_attribute")
-    };
-    if is_js_ts_language(ctx.spec.id) && node.kind() == "string" && in_jsx_attr {
-        let raw = node_text(node, ctx.src);
-        if raw.len() >= 2
-            && ((raw.starts_with('"') && raw.ends_with('"'))
-                || (raw.starts_with('\'') && raw.ends_with('\'')))
-        {
-            out.push(format!("(jsx_string {:?})", &raw[1..raw.len() - 1]));
-            return true;
-        }
-    }
-    false
-}
-
-fn emit_go_comment_token(node: Node<'_>, ctx: NormContext<'_>, out: &mut Vec<String>) {
-    if ctx.spec.id != LanguageId::Go {
-        return;
-    }
-    let text = node_text(node, ctx.src);
-    if ctx
-        .go_cgo_comments
-        .is_some_and(|ids| ids.contains(&node.id()))
-    {
-        out.push(format!("(go_cgo_preamble {:?})", text.trim()));
-    } else if is_go_compiler_directive(text) {
-        out.push(format!("(go_directive {:?})", text.trim()));
-    }
 }
 
 fn emit_norm_leaf(node: Node<'_>, ctx: NormContext<'_>, depth: usize, out: &mut Vec<String>) {
@@ -515,12 +489,16 @@ fn emit_norm_composite(
         } else {
             ctx.iota_mode
         };
-        let child_ctx = ctx.composite_child(
+        let mut child_ctx = ctx.composite_child(
             node,
             child_strip_policy.applies_to(child),
             child_iota_mode,
             trailing_commas.contains(child.id()),
         );
+        if ctx.sig_mode.is_signature() && ctx.spec.id == LanguageId::Python && node.kind() == "type"
+        {
+            child_ctx.sig_mode = SigMode::PyType;
+        }
         emit_norm_node_with_iota(child, child_ctx, depth + 1, sink)?;
         if let Some(tracker) = go_iota.as_mut() {
             tracker.advance_after(node, child, ctx.src);
@@ -661,6 +639,50 @@ fn emit_java_modifiers_canonical(
     sink.out.extend(other_tokens);
     sink.out.push(")".to_owned());
     Ok(())
+}
+
+fn try_emit_py_signature_type(
+    node: Node<'_>,
+    ctx: NormContext<'_>,
+    depth: usize,
+    sink: &mut NormSink<'_>,
+) -> Result<bool, ClaimLockError> {
+    let mut emit_sub = |n: Node<'_>, sub_ctx: NormContext<'_>, buf: &mut Vec<String>| {
+        let mut sub = NormSink::new(sink.visits.budget.as_deref_mut(), ctx.target_label);
+        emit_norm_node_with_iota(n, sub_ctx, depth + 1, &mut sub)?;
+        buf.extend(sub.out);
+        Ok(())
+    };
+    if ctx.sig_mode.is_py_type()
+        && is_py_union_type_node(node, ctx.src, ctx.spec.comment_kinds)
+        && let Some(tokens) =
+            build_py_union_tokens(node, ctx.src, ctx.spec.comment_kinds, |m, b| {
+                emit_sub(m, ctx, b)
+            })?
+    {
+        sink.out.extend(tokens);
+        return Ok(true);
+    }
+    if let Some(split) = split_py_annotated_doc(node, ctx.src, ctx.spec.comment_kinds) {
+        let tokens = build_py_annotated_tokens(&split, |n, keep_ty, b| {
+            let next_mode = if keep_ty && ctx.sig_mode.is_py_type() {
+                SigMode::PyType
+            } else {
+                SigMode::Signature
+            };
+            emit_sub(
+                n,
+                NormContext {
+                    sig_mode: next_mode,
+                    ..ctx
+                },
+                b,
+            )
+        })?;
+        sink.out.extend(tokens);
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 #[cfg(test)]

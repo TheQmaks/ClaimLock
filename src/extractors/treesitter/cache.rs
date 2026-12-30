@@ -55,6 +55,11 @@ pub(super) struct CachedImports {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum TreeMemoKey {
     WholeFile(SliceKind),
+    FilteredDeps {
+        base_node_id: Option<usize>,
+        filter_key: String,
+        slice_kind: SliceKind,
+    },
     Value {
         value_node_id: usize,
         go_iota_index: Option<usize>,

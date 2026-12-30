@@ -15,7 +15,7 @@ pub(crate) use self::headings::MarkdownCachedFile;
 #[cfg(test)]
 use self::headings::{collect_markdown_headings, extract_from_markdown};
 pub(crate) use self::html_scan::HtmlLexState;
-use self::inline_html::{InlineHtmlLineIndex, try_skip_inline_html_tag};
+use self::inline_html::{InlineHtmlLineIndex, strip_inline_mdx_comments, try_skip_inline_html_tag};
 pub(crate) use self::line_cursor::{parse_atx_heading, parse_markdown_list_marker_col};
 pub(crate) use self::lists::{MarkdownLineMask, scan_markdown_line_mask};
 use self::para_inline::compute_single_line_suppressed_spans;
@@ -97,6 +97,7 @@ pub(crate) fn github_slug(heading: &str) -> String {
         |outside| no_comments.push_str(outside),
         |_| {},
     );
+    let no_comments = strip_inline_mdx_comments(&no_comments);
     let cleaned = strip_markdown_links(no_comments.trim().trim_end_matches('#').trim());
     let mut slug = String::new();
     for ch in cleaned.chars() {

@@ -289,6 +289,55 @@ pub(super) fn is_type6_html_block_open(trimmed: &str) -> bool {
     TYPE6_HTML_TAGS.binary_search(&&lower[..name_len]).is_ok()
 }
 
+/// Strips closed inline MDX JSX comments (`{/* ... */}`) from a single line (e.g. an ATX heading),
+/// leaving inline backtick code spans untouched.
+pub(super) fn strip_inline_mdx_comments(input: &str) -> String {
+    if !input.contains("{/*") {
+        return input.to_owned();
+    }
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut pos = 0usize;
+    let mut code_ticks = 0usize;
+    while pos < bytes.len() {
+        if bytes[pos] == b'`' {
+            let run = bytes[pos..].iter().take_while(|&&b| b == b'`').count();
+            out.push_str(&input[pos..pos + run]);
+            if code_ticks == 0 {
+                code_ticks = run;
+            } else if run == code_ticks {
+                code_ticks = 0;
+            }
+            pos += run;
+            continue;
+        }
+        if code_ticks == 0 && bytes[pos..].starts_with(b"{/*") {
+            let mut search = pos + 3;
+            let mut closed_end = None;
+            while let Some(rel) = input[search..].find("*/") {
+                let star = search + rel;
+                let mut after = star + 2;
+                while after < bytes.len() && matches!(bytes[after], b' ' | b'\t') {
+                    after += 1;
+                }
+                if bytes.get(after) == Some(&b'}') {
+                    closed_end = Some(after + 1);
+                    break;
+                }
+                search = star + 2;
+            }
+            if let Some(end) = closed_end {
+                pos = end;
+                continue;
+            }
+        }
+        let ch_len = input[pos..].chars().next().map_or(1, char::len_utf8);
+        out.push_str(&input[pos..pos + ch_len]);
+        pos += ch_len;
+    }
+    out
+}
+
 #[cfg(test)]
 #[path = "../../../tests/unit/extractors/markdown_text/inline_html.rs"]
 mod tests;
