@@ -8,9 +8,9 @@ use crate::extractors::languages::{
     LanguageId, LanguageSpec, MAX_AST_DEPTH, SymbolMatch, node_text,
 };
 
+use super::normalize_delim::{is_skipped_private_class_member, should_skip_private_class_children};
 use super::normalize_helpers::{
     StripChildrenPolicy, find_python_docstring_id, is_callable_with_body, is_java_field_declarator,
-    is_java_initializer_block, is_java_member_container, is_java_private_member,
     strip_children_policy,
 };
 use super::py_signature::split_py_annotated_doc;
@@ -573,10 +573,11 @@ fn collect_signature_skip_ranges(
         } else {
             None
         };
-        let skip_java_private = strip_callable_bodies
-            && spec.id == LanguageId::Java
-            && depth > 0
-            && is_java_member_container(node.kind());
+        let parent_kind = (depth > 0)
+            .then(|| node.parent().map(|p| p.kind()))
+            .flatten();
+        let skip_private_children = strip_callable_bodies
+            && should_skip_private_class_children(spec.id, node, parent_kind, depth);
 
         let child_strip_policy = if strip_callable_bodies && !is_callable {
             strip_children_policy(node, spec, depth == 0)
@@ -590,9 +591,7 @@ fn collect_signature_skip_ranges(
                 ranges.push((child.start_byte(), child.end_byte()));
                 continue;
             }
-            if skip_java_private
-                && (is_java_private_member(child, src) || is_java_initializer_block(child))
-            {
+            if skip_private_children && is_skipped_private_class_member(spec.id, child, src) {
                 ranges.push((child.start_byte(), child.end_byte()));
                 continue;
             }

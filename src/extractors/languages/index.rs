@@ -190,7 +190,7 @@ impl CachedSymbolMatch {
         Self::with_cached_prefixes(node, empty_locators(), empty_locators(), value_node)
     }
 
-    pub(super) fn with_prefix(
+    pub(crate) fn with_prefix(
         node: Node<'_>,
         prefix_nodes: &[Node<'_>],
         value_node: Option<Node<'_>>,

@@ -17,6 +17,7 @@ pub(super) fn scan_file(repo_root: &Path, rel_path: &str) -> Result<ScanResult, 
     let finder = memmem::Finder::new(CLAIMLOCK_NEEDLE);
     scan_file_with_root(
         &canonical_root,
+        &RepoMounts::default(),
         rel_path,
         DEFAULT_MAX_FILE_BYTES,
         &finder,

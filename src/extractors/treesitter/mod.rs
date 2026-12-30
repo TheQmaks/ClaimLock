@@ -22,6 +22,7 @@ mod local_scopes_js_multi;
 mod local_scopes_py;
 mod local_scopes_py_class;
 mod local_scopes_py_class_stmts;
+mod member_lookup;
 mod noise;
 mod normalize;
 mod normalize_delim;
@@ -60,6 +61,7 @@ use self::dep_filter::{
 };
 use self::deps::extract_symbol_deps;
 use self::java_overloads::{JavaOverloadMatcher, split_java_overload_params};
+use self::member_lookup::resolve_lazy_member_candidates;
 use self::normalize::{
     normalize_cst_budgeted, normalize_symbol_cst_cached, normalize_value_cst_cached,
 };
@@ -337,6 +339,10 @@ fn lookup_symbol_candidates<'tree>(
         if !param_matches.is_empty() {
             return Ok((SymbolCandidates::Owned(param_matches), None));
         }
+    }
+    let lazy_matches = resolve_lazy_member_candidates(parsed, index, selector);
+    if !lazy_matches.is_empty() {
+        return Ok((SymbolCandidates::Owned(lazy_matches), None));
     }
     let detail = if parsed.root_node().has_error() {
         format!("symbol '{selector}' not found (target file contains syntax errors)")

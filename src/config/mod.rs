@@ -2,6 +2,7 @@ mod containment;
 mod gitignore;
 mod global_gitignore;
 mod paths;
+mod repos;
 mod walk;
 
 #[cfg(test)]
@@ -24,15 +25,20 @@ use crate::extractors::structured::{TomlPrescanLimits, parse_bounded_toml};
 use crate::lockfile::LOCKFILE_NAME;
 use crate::models::{Config, MAX_ALLOWED_FILE_BYTES};
 
-#[cfg(test)]
-pub(crate) use self::paths::resolve_directive_target_with_cache;
 pub(crate) use self::paths::{
     ResolvedExtractionTarget, ResolvedTargetPaths, canonicalize_repo_root, normalize_cli_path,
-    normalize_cli_path_with_physical, path_has_dir_prefix, resolve_directive_target_with_hops,
-    resolve_safe_cli_repo_path, resolve_target_for_extraction_with_cache,
+    normalize_cli_path_with_physical, path_has_dir_prefix, resolve_safe_cli_repo_path,
     resolve_walked_repo_path_with_meta,
 };
 use self::paths::{is_git_segment, normalize_platform_path, path_to_posix};
+#[cfg(test)]
+pub(crate) use self::paths::{
+    resolve_directive_target_with_cache, resolve_target_for_extraction_with_cache,
+};
+pub(crate) use self::repos::{
+    RepoMounts, normalize_cli_mount_path, resolve_directive_target_with_mounts,
+    resolve_target_for_extraction_with_mounts, validate_repo_alias,
+};
 pub(crate) use self::walk::{list_git_changed_files, list_repo_files_scoped};
 
 pub(crate) const CONFIG_FILE_NAME: &str = ".claimlock.toml";
@@ -358,15 +364,23 @@ pub(crate) fn find_repo_root(start: &Path) -> PathBuf {
     } else {
         start
     };
+    let mut first_git_root: Option<PathBuf> = None;
     for ancestor in base.ancestors() {
-        if fs::symlink_metadata(ancestor.join(".git")).is_ok()
-            || fs::symlink_metadata(ancestor.join(CONFIG_FILE_NAME)).is_ok()
+        if fs::symlink_metadata(ancestor.join(CONFIG_FILE_NAME)).is_ok()
             || fs::symlink_metadata(ancestor.join(LOCKFILE_NAME)).is_ok()
         {
             return ancestor.to_path_buf();
         }
+        if let Ok(meta) = fs::symlink_metadata(ancestor.join(".git")) {
+            if first_git_root.is_none() {
+                first_git_root = Some(ancestor.to_path_buf());
+            }
+            if meta.file_type().is_dir() {
+                return ancestor.to_path_buf();
+            }
+        }
     }
-    base.to_path_buf()
+    first_git_root.unwrap_or_else(|| base.to_path_buf())
 }
 
 pub(crate) fn load_config(repo_root: &Path) -> Result<Config, ClaimLockError> {
@@ -384,6 +398,20 @@ pub(crate) fn load_config(repo_root: &Path) -> Result<Config, ClaimLockError> {
             "invalid {}: scan.max_file_bytes must be between 1 and {MAX_ALLOWED_FILE_BYTES} bytes",
             path.display()
         )));
+    }
+    for (alias, entry) in &cfg.repos {
+        validate_repo_alias(alias).map_err(|msg| {
+            ClaimLockError::Config(format!(
+                "invalid {}: [repos] alias '{alias}': {msg}",
+                path.display()
+            ))
+        })?;
+        if entry.path().trim().is_empty() {
+            return Err(ClaimLockError::Config(format!(
+                "invalid {}: [repos] entry '{alias}' path must not be empty",
+                path.display()
+            )));
+        }
     }
     Ok(cfg)
 }

@@ -51,13 +51,14 @@ Pick the smallest slice that proves the claim:
 | Imported modules or called functions/methods | `deps` |
 | Specific internal logic or string literal in a function | `body` (or pair with config `value`) |
 
-Prefer stable selectors when binding dependencies, Python defaults, Rust traits, lists, XML configs, JS/TS defaults, or overloaded APIs:
+Prefer stable selectors when binding cross-repo mounts, dependencies, parameters/fields, Rust traits, lists, XML configs, JS/TS exports, or overloaded APIs:
+- Across multiple repositories (siblings or git submodules), declare `[repos]` aliases in `.claimlock.toml` and anchor with `@alias/path#selector` (override paths in CI with `CLAIMLOCK_REPO_<ALIAS>`).
 - For specific library/package dependency claims, use `[dep="pkg"]` or `[dep~="regex"]` with `(exists)` or `(deps)` (`provider.rs#[dep="pubgrub"] (exists)`, `responses.py#[dep="starlette.responses"] (deps)`, `run.rs#run[dep="dotenvy"] (exists)`) rather than locking every unrelated import in the file.
-- In Python, bind individual function/method parameters directly (`app.py#FastAPI.__init__.docs_url (value)`) instead of locking a 30-parameter constructor `(signature)`.
+- Bind individual parameters, struct fields, or enum variants directly instead of locking whole classes/structs/constructors: Python (`app.py#FastAPI.__init__.docs_url (value)`), TS/JS including destructured defaults (`format.ts#formatPath.separator (value)`, `client.ts#Client.request.timeout (value)`), Rust (`cfg.rs#Config.timeout_ms (signature)`, `status.rs#Status::Ok (value)`), and Go (`server.go#Config.Timeout (signature)`).
 - In Rust, both `.` and `::` paths work (`EnvVars::API_URL`, `ImplName::FromStr::from_str`), and unambiguous trait-impl methods resolve via `#Type.method` / `#Type::method`.
 - In `.mdx` files, use JSX comments `{/* claimlock: ... */}` rather than HTML comments `<!-- ... -->`.
 - In YAML/TOML/JSON/XML lists, use keyed or regex predicates (`steps[id="coverage-html"].with.path`, `steps[name="Set up Bun"].uses`, `dependency[artifactId="junit"].version`, `dependency-groups.dev[~="^prek\\b"]`) instead of brittle positional `[0]` indices. Maven/XML dotted keys work unquoted (`pom.xml#project.properties.maven.compiler.release`) or bracketed.
-- In JS/TS, bind default exports (`export default defineConfig(...)`, `export default function()`, `export { foo as default }`) using `#default`.
+- In JS/TS, bind default exports (`export default defineConfig(...)`, `export default function()`, `export { foo as default }`) using `#default`, and named/aliased/namespace re-exports (`export type { A as B } from './mod'`, `export * as Ns from './mod'`) directly by exported name.
 - In Java, disambiguate overloaded methods/constructors or field-method collisions with parameter types (`Gson.fromJson(Reader, Type)`, `Gson.excluder()`), or use `(exists)` when checking presence only.
 
 ```markdown

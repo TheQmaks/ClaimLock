@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use crate::config::{
-    list_git_changed_files, normalize_cli_path_with_physical, path_has_dir_prefix,
+    RepoMounts, list_git_changed_files, normalize_cli_mount_path, normalize_cli_path_with_physical,
+    path_has_dir_prefix,
 };
 use crate::errors::ClaimLockError;
 use crate::extractors::is_markdown_path;
@@ -328,17 +329,30 @@ impl CheckScope {
     pub(super) fn build(
         repo_root: &Path,
         cwd: &Path,
+        mounts: &RepoMounts,
         opts: &CheckOptions,
     ) -> Result<Self, ClaimLockError> {
-        let path_filters = normalize_scope_paths(repo_root, cwd, &opts.paths)?;
+        let path_filters = normalize_scope_paths_with_mounts(repo_root, cwd, mounts, &opts.paths)?;
         #[cfg(target_os = "macos")]
         let canonical_root =
             fs::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
         let git_changed = if opts.changed_only || opts.base_ref.is_some() {
-            let scope = GitChangedScope::from_paths(list_git_changed_files(
-                repo_root,
-                opts.base_ref.as_deref(),
-            )?);
+            let mut changed = list_git_changed_files(repo_root, opts.base_ref.as_deref())?;
+            for (alias, mount_root) in mounts.iter_ready() {
+                if fs::symlink_metadata(mount_root.join(".git")).is_err() {
+                    continue;
+                }
+                let mount_changed = match opts.base_ref.as_deref() {
+                    None => list_git_changed_files(mount_root, None)?,
+                    Some(base) => {
+                        list_git_changed_files(mount_root, Some(base)).unwrap_or_default()
+                    }
+                };
+                for rel in mount_changed {
+                    changed.insert(format!("@{alias}/{rel}"));
+                }
+            }
+            let scope = GitChangedScope::from_paths(changed);
             #[cfg(target_os = "macos")]
             let scope = scope.with_canonical_root(canonical_root.clone());
             Some(scope)
@@ -428,13 +442,25 @@ pub(super) fn normalize_scope_paths(
     cwd: &Path,
     raw_paths: &[String],
 ) -> Result<Option<PathScope>, ClaimLockError> {
+    normalize_scope_paths_with_mounts(repo_root, cwd, &RepoMounts::default(), raw_paths)
+}
+
+pub(super) fn normalize_scope_paths_with_mounts(
+    repo_root: &Path,
+    cwd: &Path,
+    mounts: &RepoMounts,
+    raw_paths: &[String],
+) -> Result<Option<PathScope>, ClaimLockError> {
     if raw_paths.is_empty() {
         return Ok(None);
     }
     let mut normalized = Vec::with_capacity(raw_paths.len());
     let mut covers_repo_root = false;
     for raw in raw_paths {
-        let (rel, phys) = normalize_cli_path_with_physical(repo_root, cwd, raw)?;
+        let (rel, phys) = match normalize_cli_mount_path(mounts, raw) {
+            Some(res) => res?,
+            None => normalize_cli_path_with_physical(repo_root, cwd, raw)?,
+        };
         if rel.is_empty() {
             covers_repo_root = true;
         } else {
@@ -454,17 +480,27 @@ pub(super) fn normalize_scope_paths(
 pub(super) fn resolve_cli_target<'a>(
     repo_root: &Path,
     cwd: &Path,
+    mounts: &RepoMounts,
     raw: &'a str,
 ) -> Result<(String, Option<String>, Option<&'a str>), ClaimLockError> {
+    let normalize_part = |part: &str| match normalize_cli_mount_path(mounts, part) {
+        Some(res) => res,
+        None => normalize_cli_path_with_physical(repo_root, cwd, part),
+    };
     if raw.starts_with('"') {
         let (path_part, selector) = parse_quoted_target(raw)
             .map_err(|detail| ClaimLockError::invalid_target(raw, detail))?;
-        let (norm_path, phys_path) = normalize_cli_path_with_physical(repo_root, cwd, &path_part)?;
+        let (norm_path, phys_path) = normalize_part(&path_part)?;
         return Ok((norm_path, phys_path, selector));
     }
     if !raw.contains('#') {
-        let (norm_path, phys_path) = normalize_cli_path_with_physical(repo_root, cwd, raw)?;
+        let (norm_path, phys_path) = normalize_part(raw)?;
         return Ok((norm_path, phys_path, None));
+    }
+    let (mount_path_part, mount_selector) = split_unquoted_target(raw);
+    if let Some(mount_res) = normalize_cli_mount_path(mounts, mount_path_part) {
+        let (norm_path, phys_path) = mount_res?;
+        return Ok((norm_path, phys_path, mount_selector));
     }
     // Unquoted CLI targets containing `#` may be real filenames (`docs/c#.md`, `#readme.md`)
     // with or without a `#selector`; prefer the longest existing verified repo path.
@@ -483,7 +519,7 @@ pub(super) fn resolve_cli_target<'a>(
         }
     }
     let (path_part, selector) = split_unquoted_target(raw);
-    let (norm_path, phys_path) = normalize_cli_path_with_physical(repo_root, cwd, path_part)?;
+    let (norm_path, phys_path) = normalize_part(path_part)?;
     Ok((norm_path, phys_path, selector))
 }
 
@@ -530,9 +566,10 @@ impl TargetFilter {
 pub(super) fn normalize_target_arg(
     repo_root: &Path,
     cwd: &Path,
+    mounts: &RepoMounts,
     raw: &str,
 ) -> Result<TargetFilter, ClaimLockError> {
-    let (norm_path, phys_path, selector) = resolve_cli_target(repo_root, cwd, raw)?;
+    let (norm_path, phys_path, selector) = resolve_cli_target(repo_root, cwd, mounts, raw)?;
     if norm_path.is_empty() {
         return Err(ClaimLockError::invalid_target(
             raw,

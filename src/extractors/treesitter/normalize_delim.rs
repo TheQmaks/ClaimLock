@@ -218,6 +218,124 @@ pub(super) fn is_for_header_semicolon(
     false
 }
 
+pub(super) fn unwrap_ts_unary_type_op<'tree>(
+    node: Node<'tree>,
+    comment_kinds: &[&str],
+) -> Option<Node<'tree>> {
+    let op = match node.kind() {
+        "union_type" => "|",
+        "intersection_type" => "&",
+        _ => return None,
+    };
+    let mut saw_leading_op = false;
+    let mut only_operand: Option<Node<'tree>> = None;
+    let mut cur = node.walk();
+    for child in node.children(&mut cur) {
+        if comment_kinds.contains(&child.kind()) {
+            continue;
+        }
+        if !child.is_named() && child.kind() == op && only_operand.is_none() && !saw_leading_op {
+            saw_leading_op = true;
+            continue;
+        }
+        if child.is_named() && saw_leading_op && only_operand.is_none() {
+            only_operand = Some(child);
+            continue;
+        }
+        return None;
+    }
+    only_operand
+}
+
+pub(super) fn ts_leading_type_op_id(
+    node: Node<'_>,
+    lang_id: LanguageId,
+    comment_kinds: &[&str],
+) -> Option<usize> {
+    if !matches!(
+        lang_id,
+        LanguageId::TypeScript | LanguageId::Tsx | LanguageId::JavaScript
+    ) {
+        return None;
+    }
+    let op = match node.kind() {
+        "union_type" => "|",
+        "intersection_type" => "&",
+        _ => return None,
+    };
+    let mut cur = node.walk();
+    for child in node.children(&mut cur) {
+        if comment_kinds.contains(&child.kind()) {
+            continue;
+        }
+        return (!child.is_named() && child.kind() == op).then(|| child.id());
+    }
+    None
+}
+
+use super::normalize_helpers::{
+    canonicalize_plain_string, is_atomic_literal_node, is_java_initializer_block,
+    is_java_member_container, is_java_private_member, is_jsx_attr_string, is_plain_quote_language,
+    strip_outer_quotes,
+};
+use super::py_signature::is_python_private_class_method;
+
+pub(super) fn try_emit_norm_literal(
+    node: Node<'_>,
+    lang_id: LanguageId,
+    src: &[u8],
+    parent_kind: Option<&str>,
+    depth: usize,
+    out: &mut Vec<String>,
+) -> bool {
+    if is_jsx_attr_string(node, lang_id, parent_kind, depth)
+        && let Some(inner) = strip_outer_quotes(node_text(node, src))
+    {
+        out.push(format!("(jsx_string {inner:?})"));
+        return true;
+    }
+    if is_plain_quote_language(lang_id)
+        && node.kind() == "string"
+        && let Some(canon) = canonicalize_plain_string(node_text(node, src))
+    {
+        out.push(format!("(string {canon})"));
+        return true;
+    }
+    if is_atomic_literal_node(node.kind()) {
+        out.push(format!("({} {:?})", node.kind(), node_text(node, src)));
+        return true;
+    }
+    false
+}
+
+pub(super) fn should_skip_private_class_children(
+    lang_id: LanguageId,
+    node: Node<'_>,
+    parent_kind: Option<&str>,
+    depth: usize,
+) -> bool {
+    if depth == 0 {
+        return false;
+    }
+    match lang_id {
+        LanguageId::Java => is_java_member_container(node.kind()),
+        LanguageId::Python => node.kind() == "block" && parent_kind == Some("class_definition"),
+        _ => false,
+    }
+}
+
+pub(super) fn is_skipped_private_class_member(
+    lang_id: LanguageId,
+    child: Node<'_>,
+    src: &[u8],
+) -> bool {
+    match lang_id {
+        LanguageId::Java => is_java_private_member(child, src) || is_java_initializer_block(child),
+        LanguageId::Python => is_python_private_class_method(child, src),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 #[path = "../../../tests/unit/extractors/treesitter/normalize_delim.rs"]
 mod tests;

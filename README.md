@@ -169,7 +169,7 @@ claimlock confirm docs/features.md            # Explicitly accept reviewed STALE
 
 ## Typed Evidence Slices
 
-Pick the narrowest slice that proves the claim so cosmetic edits (`black`, `ruff`, `prettier`, `rustfmt`), comments (stripped from `(body)`/`(value)` while preserving Go `//go:...` directives), Python docstrings and PEP 727 `Annotated[..., Doc("...")]` prose, Python PEP 604 `Optional`/`Union` syntax migrations, Go struct `gofmt` alignment, import alias renames, Java annotation reordering / field initializers / private class members, builtin call noise in `(deps)`, and local variable renames never trigger false alarms.
+Pick the narrowest slice that proves the claim so cosmetic edits (`black`, `ruff`, `prettier`, `oxfmt`, `rustfmt`), comments (stripped from `(body)`/`(value)` while preserving Go `//go:...` directives), Python docstrings / private `_helper` class methods / PEP 727 `Annotated[..., Doc("...")]` prose, Python PEP 604 `Optional`/`Union` syntax migrations, TypeScript leading `|`/`&` union/intersection wrapping, Go struct `gofmt` alignment, import alias renames, Java annotation reordering / field initializers / private class members, builtin call noise in `(deps)`, and local variable renames never trigger false alarms.
 <!-- claimlock: src/models.rs#SliceKind (signature) -->
 
 | Slice | What it hashes | Noise ignored | Best for |
@@ -190,7 +190,7 @@ Single native Rust binary with zero network calls and zero runtime dependencies:
 
 | Category | Formats | Capabilities |
 | :--- | :--- | :--- |
-| **AST languages** (`tree-sitter`) | Python, TypeScript/TSX, JavaScript/JSX, Go, Rust, Java | Qualified symbols (`Class.method`), Python parameter selectors (`fn.param`), Rust `::` & trait-impl fallback, `#default` exports, Java overload disambiguation, filtered `[dep="..."]`, normalized `(signature)`/`(value)`/`(deps)`/`(body)` |
+| **AST languages** (`tree-sitter`) | Python, TypeScript/TSX, JavaScript/JSX, Go, Rust, Java | Qualified symbols (`Class.method`), Python & TS/JS parameter selectors (`fn.param`), Rust struct fields / enum variants / `::` & trait-impl fallback, Go struct fields (`Struct.Field`), JS/TS `#default` & named re-exports, Java overload disambiguation, filtered `[dep="..."]`, normalized `(signature)`/`(value)`/`(deps)`/`(body)` |
 | **Structured configs** | JSON, YAML, TOML, XML (incl. Maven `pom.xml`), `.env` / `.env.*` | Key paths, stable list predicates (`[id="..."]`, `[~="..."]`), unquoted dotted XML keys, bounded streaming DoS caps |
 | **Docs & fallback** | Markdown & MDX (`#Heading` sections), any text file | CommonMark-aware `<!-- ... -->` and MDX `{/* ... */}` comment scanning, heading/section extraction, normalized text fallback |
 
@@ -224,17 +224,20 @@ claimlock: <target_path>[#<selector>] [(<slice>)] [id=<slug>]
 - **Duplicate target+slice in one file:** disambiguate with `id=<slug>` (`[a-zA-Z0-9._-]+`) only when the same consumer file intentionally binds the exact same `(target, slice)` twice.
 
 <details>
-<summary><strong>Advanced selectors: dependency filters, Python params, Rust traits, Java overloads, JS/TS default exports, and structured config predicates</strong></summary>
+<summary><strong>Advanced selectors: multi-repo mounts, dependency filters, member/param selectors, Rust traits, Java overloads, JS/TS exports, and structured config predicates</strong></summary>
 
+- **Multi-repo mounts (`@alias/...`):** Configure sibling or submodule repositories under `[repos]` in `.claimlock.toml` and reference them as `@alias/path#selector` (for example `@ruff-action/action.yml#inputs.args.default (value)`). Each mounted repository enforces full hop-by-hop path containment inside its own root and supports `CLAIMLOCK_REPO_<ALIAS>` environment overrides in CI.
 - **Targeted dependency filters (`(deps)` and `(exists)`):** Filter file- or symbol-level dependencies to a specific library/package prefix (`[dep="..."]`) or regex (`[dep~="..."]`) so unrelated import churn never triggers false alarms:
   `crates/resolver/src/provider.rs#[dep="pubgrub"] (exists)`, `fastapi/responses.py#[dep="starlette.responses"] (deps)`, `crates/cli/src/run.rs#run[dep="dotenvy"] (exists)`, `src/Guardrail.java#[dep="com.fasterxml.jackson.databind.ObjectMapper"] (exists)`.
-- **Python parameter selectors:** Bind a single function/method parameter or its default value directly without hashing unrelated parameters:
-  `fastapi/applications.py#FastAPI.__init__.docs_url (value)` or `(signature)`.
+- **Parameter & member selectors (Python, TS/JS, Rust, Go):** Bind a single function/method parameter, struct field, or enum variant directly without hashing unrelated members:
+  - Python & TS/JS parameters (including destructured object defaults `{ separator = ':' }`): `fastapi/applications.py#FastAPI.__init__.docs_url (value)`, `src/format.ts#formatPath.separator (value)`, `src/client.ts#Client.request.timeout (value)`.
+  - Rust struct fields & enum variants: `src/config.rs#Config.timeout_ms (signature)`, `src/status.rs#Status::Ok (value)`.
+  - Go struct fields (including embedded fields): `pkg/server.go#Config.Timeout (signature)`.
 - **Rust `::` paths & trait-impl fallback:** Both `.` and `::` separators work (`src/env.rs#EnvVars::API_URL (value)`, `src/impl.rs#ImplName::FromStr::from_str (body)`). Unambiguous trait-impl methods also resolve directly via `#Type.method` / `#Type::method`; multi-trait collisions report exact `#Type::Trait.method` hints.
 - **MDX files (`.mdx`):** Use JSX comments `{/* claimlock: path/to/target (slice) */}` (valid in MDX v2/v3 parsers; HTML `<!-- ... -->` also remains supported).
 - **Java overloads & constructors:** disambiguate overloaded methods, constructors, and field/method name collisions by parameter types (generics, package prefixes, and whitespace are normalized):
   `src/Gson.java#Gson.fromJson(Reader, Type) (signature)`, `src/Gson.java#Gson.excluder() (signature)`. Bare overloaded names remain valid with `(exists)`.
-- **JavaScript/TypeScript default exports:** bind `export default ...`, `export { foo as default }`, and `export { default } from './mod'` using `#default` (e.g. `frontend/vite.config.ts#default (body)` or `(value)`).
+- **JavaScript/TypeScript default & barrel re-exports:** bind `export default ...`, `export { foo as default }`, `export { default } from './mod'` using `#default`, and named/aliased/namespace re-exports (`export type { A as B } from './mod'`, `export * as Ns from './mod'`) directly by exported symbol name (`index.ts#B (signature)` or `(deps)`).
 - **Structured config predicates (`JSON`, `YAML`, `TOML`, `XML`):** target list items stably instead of fragile `[0]` indices:
   - Keyed equality: `steps[id="coverage-html"].with.path`, `steps[name="Set up Bun"].uses`, `dependency[artifactId="junit"].version`, `services[port=8080].name`
   - Element regex: `dependency-groups.dev[~="^prek\\b"]`, `modules.module[~="^test-"]`
@@ -343,6 +346,27 @@ fail_on_unlocked = true
 Optionally configure `scan.max_file_bytes` (default: 8 MiB / `8388608` bytes, maximum: 64 MiB). Files above the limit are skipped during scanning; if a previously locked consumer file grows past the limit, `claimlock check` reports it as `BROKEN` and `claimlock lock` aborts atomically instead of pruning its bindings.
 <!-- claimlock: src/models.rs#DEFAULT_MAX_FILE_BYTES (value) -->
 <!-- claimlock: src/models.rs#MAX_ALLOWED_FILE_BYTES (value) -->
+
+### Multi-Repository Mounts
+
+To bind claims across separate repositories (sibling checkouts or git submodules), declare explicit mount aliases under `[repos]` in `.claimlock.toml`:
+
+```toml
+[repos]
+api = "../api-service"
+ruff-action = "../ruff-action"
+```
+
+Reference mounted targets with `@alias/path#selector`:
+
+```markdown
+The GitHub Action defaults to `check`.
+<!-- claimlock: @ruff-action/action.yml#inputs.args.default (value) -->
+```
+
+- In CI, override any mount path with `CLAIMLOCK_REPO_<ALIAS>` (non-alphanumeric characters become `_`, e.g., `CLAIMLOCK_REPO_RUFF_ACTION=/path/to/checkout`).
+- `claimlock check --changed-only`, `claimlock refs @alias`, and `claimlock confirm --target @alias/...` work across mounted repositories while keeping full path/symlink containment per mount root.
+- When running inside a git submodule whose enclosing super-repo holds `.claimlock.toml` or `claimlock.lock`, ClaimLock automatically walks up to the super-repo root.
 
 ---
 

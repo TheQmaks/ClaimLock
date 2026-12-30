@@ -10,7 +10,7 @@ use super::js_ts_rebindings::{
     collect_js_enum_load_rebindings, collect_js_rebindings_with_ctx, first_non_comment_named_child,
     flush_js_rebindings, is_js_callable_value,
 };
-use super::js_ts_strings::is_js_default_export_name;
+use super::js_ts_strings::decode_js_string_literal;
 use super::js_ts_using::{
     collect_ts_using_assignments_with_await, ts_using_assign_inline_prefixes,
 };
@@ -168,7 +168,7 @@ fn index_child<'a, 'tree>(
     ) else {
         flush_fn_group(pending, state);
         if state.scope == SymbolScopeId::ROOT && child.kind() == "export_statement" {
-            index_export_clause_default(
+            index_export_clause(
                 child,
                 state.src,
                 state.index,
@@ -334,15 +334,20 @@ fn index_function<'a>(
     }
 }
 
-fn namespace_export_is_default(ns: Node<'_>, src: &[u8]) -> bool {
+fn decoded_export_name(node: Node<'_>, src: &[u8]) -> Option<String> {
+    let decoded = decode_js_string_literal(node_text(node, src));
+    (!decoded.is_empty()).then_some(decoded)
+}
+
+fn namespace_export_name(ns: Node<'_>, src: &[u8]) -> Option<String> {
     let mut cur = ns.walk();
     ns.children(&mut cur)
         .filter(|c| c.kind() != "comment")
         .last()
-        .is_some_and(|c| is_js_default_export_name(node_text(c, src)))
+        .and_then(|c| decoded_export_name(c, src))
 }
 
-fn index_export_clause_default<'a>(
+fn index_export_clause<'a>(
     export_stmt: Node<'_>,
     src: &'a [u8],
     index: &mut CachedSymbolIndex,
@@ -359,14 +364,17 @@ fn index_export_clause_default<'a>(
     let shared_inline = cache_nodes(&inline_prefixes);
     let mut cur = export_stmt.walk();
     for sub in export_stmt.children(&mut cur) {
-        if sub.kind() == "namespace_export" && has_source && namespace_export_is_default(sub, src) {
+        if sub.kind() == "namespace_export"
+            && has_source
+            && let Some(exported) = namespace_export_name(sub, src)
+        {
             let m = CachedSymbolMatch::with_cached_prefixes(
                 sub,
                 empty_locators(),
                 Arc::clone(&shared_inline),
                 None,
             );
-            index.push(SymbolScopeId::ROOT, "default", m);
+            index.push(SymbolScopeId::ROOT, &exported, m);
             continue;
         }
         if sub.kind() != "export_clause" {
@@ -377,18 +385,22 @@ fn index_export_clause_default<'a>(
             .children(&mut sc)
             .filter(|s| s.kind() == "export_specifier")
         {
-            let alias_is_default = spec
+            let alias = spec
                 .child_by_field_name("alias")
-                .is_some_and(|a| is_js_default_export_name(node_text(a, src)));
-            let reexport_is_default = has_source
-                && spec.child_by_field_name("alias").is_none()
-                && spec
-                    .child_by_field_name("name")
-                    .is_some_and(|n| is_js_default_export_name(node_text(n, src)));
-            if !(alias_is_default || reexport_is_default) {
+                .and_then(|a| decoded_export_name(a, src));
+            let name = spec
+                .child_by_field_name("name")
+                .and_then(|n| decoded_export_name(n, src));
+            let exported = if has_source {
+                alias.or(name)
+            } else {
+                alias.filter(|a| a == "default" || name.as_deref() != Some(a.as_str()))
+            };
+            let Some(exported) = exported else {
                 continue;
-            }
+            };
             if !has_source
+                && exported == "default"
                 && !is_ts_type_only_export_specifier(spec)
                 && let Some(orig) = spec.child_by_field_name("name")
                 && orig.kind() == "identifier"
@@ -404,7 +416,7 @@ fn index_export_clause_default<'a>(
                 Arc::clone(&shared_inline),
                 None,
             );
-            index.push(SymbolScopeId::ROOT, "default", m);
+            index.push(SymbolScopeId::ROOT, &exported, m);
         }
     }
 }

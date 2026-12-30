@@ -258,3 +258,90 @@ fn test_python_function_and_method_parameter_selectors_value_signature_and_exist
         }
     ));
 }
+
+#[test]
+fn test_python_class_signature_excludes_private_methods_and_keeps_dunders() {
+    // Arrange: two versions of `Agent` differing ONLY in private `_helper` / `__mangled` methods
+    let dir = TempDir::new().unwrap();
+    let v1 = concat!(
+        "class Agent:\n",
+        "    retries: int = 1\n",
+        "    def __init__(self, model: str) -> None:\n",
+        "        self.model = model\n",
+        "    def __post_init__(self) -> None:\n",
+        "        pass\n",
+        "    def run(self, prompt: str) -> str:\n",
+        "        return self._format(prompt)\n",
+        "    @staticmethod\n",
+        "    def _format(text: str) -> str:\n",
+        "        return text.strip()\n",
+        "    def __mangled(self) -> int:\n",
+        "        return 1\n",
+    );
+    let v2 = concat!(
+        "class Agent:\n",
+        "    retries: int = 1\n",
+        "    def __init__(self, model: str) -> None:\n",
+        "        self.model = model\n",
+        "    def __post_init__(self) -> None:\n",
+        "        pass\n",
+        "    def run(self, prompt: str) -> str:\n",
+        "        return self._format_v2(prompt)\n",
+        "    @staticmethod\n",
+        "    def _format_v2(text: str, extra: bool = False) -> str:\n",
+        "        return text\n",
+        "    def _new_helper(self) -> None:\n",
+        "        pass\n",
+    );
+    let v3_dunder_changed = concat!(
+        "class Agent:\n",
+        "    retries: int = 1\n",
+        "    def __init__(self, model: str, retries: int = 2) -> None:\n",
+        "        self.model = model\n",
+        "    def __post_init__(self) -> None:\n",
+        "        pass\n",
+        "    def run(self, prompt: str) -> str:\n",
+        "        return prompt\n",
+    );
+    fs::write(dir.path().join("a.py"), v1).unwrap();
+    fs::write(dir.path().join("b.py"), v2).unwrap();
+    fs::write(dir.path().join("c.py"), v3_dunder_changed).unwrap();
+
+    // Act
+    let mut reg = ExtractorRegistry::new();
+    let s1 = reg
+        .extract(dir.path(), "a.py", Some("Agent"), SliceKind::Signature)
+        .unwrap();
+    let s2 = reg
+        .extract(dir.path(), "b.py", Some("Agent"), SliceKind::Signature)
+        .unwrap();
+    let s3 = reg
+        .extract(dir.path(), "c.py", Some("Agent"), SliceKind::Signature)
+        .unwrap();
+    let direct_priv = reg
+        .extract(
+            dir.path(),
+            "a.py",
+            Some("Agent._format"),
+            SliceKind::Signature,
+        )
+        .unwrap();
+
+    // Assert: private method churn is ignored, dunder/public signature changes are caught,
+    // and directly targeting `#Agent._format (signature)` still works.
+    assert_eq!(s1.sig, s2.sig);
+    assert_ne!(s1.sig, s3.sig);
+    let snap = s1.snapshot.as_deref().unwrap();
+    assert!(snap.contains("def __init__"));
+    assert!(snap.contains("def __post_init__"));
+    assert!(snap.contains("def run"));
+    assert!(!snap.contains("_format"));
+    assert!(!snap.contains("__mangled"));
+    assert!(
+        direct_priv
+            .snapshot
+            .as_deref()
+            .unwrap()
+            .contains("def _format")
+    );
+}

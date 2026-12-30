@@ -11,16 +11,15 @@ use crate::extractors::languages::{
 };
 
 use super::normalize_delim::{
-    collect_trailing_commas, is_for_header_semicolon, is_trailing_comma_in_ctx,
+    collect_trailing_commas, is_for_header_semicolon, is_skipped_private_class_member,
+    is_trailing_comma_in_ctx, should_skip_private_class_children, try_emit_norm_literal,
+    ts_leading_type_op_id, unwrap_ts_unary_type_op,
 };
 pub(super) use super::normalize_helpers::NormFragment;
 use super::normalize_helpers::{
-    StripChildrenPolicy, canonicalize_plain_string, emit_go_comment_token,
-    find_python_docstring_id, is_atomic_literal_node, is_callable_with_body,
-    is_java_field_declarator, is_java_initializer_block, is_java_member_container,
-    is_java_private_member, is_jsx_attr_string, is_plain_quote_language,
-    is_whitespace_sensitive_leaf, normalize_jsx_text, python_debug_interpolation_prefix,
-    strip_children_policy, strip_outer_quotes, strip_rust_macro_sep_trivia,
+    StripChildrenPolicy, emit_go_comment_token, find_python_docstring_id, is_callable_with_body,
+    is_java_field_declarator, is_whitespace_sensitive_leaf, normalize_jsx_text,
+    python_debug_interpolation_prefix, strip_children_policy, strip_rust_macro_sep_trivia,
 };
 use super::py_signature::{
     SigMode, build_py_annotated_tokens, build_py_union_tokens, is_py_union_type_node,
@@ -335,24 +334,14 @@ fn emit_norm_node_with_iota(
         return Ok(());
     }
 
-    if is_jsx_attr_string(node, ctx.spec.id, ctx.parent_kind, depth)
-        && let Some(inner) = strip_outer_quotes(node_text(node, ctx.src))
-    {
-        sink.out.push(format!("(jsx_string {inner:?})"));
-        return Ok(());
-    }
-
-    if is_plain_quote_language(ctx.spec.id)
-        && node.kind() == "string"
-        && let Some(canon) = canonicalize_plain_string(node_text(node, ctx.src))
-    {
-        sink.out.push(format!("(string {canon})"));
-        return Ok(());
-    }
-
-    if is_atomic_literal_node(node.kind()) {
-        let raw = node_text(node, ctx.src);
-        sink.out.push(format!("({} {raw:?})", node.kind()));
+    if try_emit_norm_literal(
+        node,
+        ctx.spec.id,
+        ctx.src,
+        ctx.parent_kind,
+        depth,
+        &mut sink.out,
+    ) {
         return Ok(());
     }
 
@@ -369,6 +358,12 @@ fn emit_norm_node_with_iota(
     if node.child_count() == 0 {
         emit_norm_leaf(node, ctx, depth, &mut sink.out);
         return Ok(());
+    }
+
+    if is_js_ts_language(ctx.spec.id)
+        && let Some(inner) = unwrap_ts_unary_type_op(node, ctx.spec.comment_kinds)
+    {
+        return emit_norm_node_with_iota(inner, ctx, depth + 1, sink);
     }
 
     if ctx.sig_mode.is_signature() {
@@ -444,10 +439,8 @@ fn emit_norm_composite(
     let skipped_field_val_id = strip_java_field_init
         .then(|| node.child_by_field_name("value").map(|v| v.id()))
         .flatten();
-    let skip_java_private_children = ctx.strip_callable_bodies
-        && ctx.spec.id == LanguageId::Java
-        && depth > 0
-        && is_java_member_container(node.kind());
+    let skip_private_class_children = ctx.strip_callable_bodies
+        && should_skip_private_class_children(ctx.spec.id, node, ctx.parent_kind, depth);
 
     let wrap = node.is_named();
     let start_len = sink.out.len();
@@ -469,15 +462,17 @@ fn emit_norm_composite(
     let mut go_iota = (ctx.spec.id == LanguageId::Go && !matches!(ctx.iota_mode, IotaMode::None))
         .then(|| GoIotaShadowTracker::enter(node, ctx.src, depth));
     let trailing_commas = collect_trailing_commas(node, ctx.parent_kind, ctx.src, ctx.spec);
+    let ts_leading_op_id = ts_leading_type_op_id(node, ctx.spec.id, ctx.spec.comment_kinds);
 
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
         if Some(child.id()) == skipped_body_id
             || Some(child.id()) == docstring_id
+            || Some(child.id()) == ts_leading_op_id
             || (strip_java_field_init
                 && (child.kind() == "=" || Some(child.id()) == skipped_field_val_id))
-            || (skip_java_private_children
-                && (is_java_private_member(child, ctx.src) || is_java_initializer_block(child)))
+            || (skip_private_class_children
+                && is_skipped_private_class_member(ctx.spec.id, child, ctx.src))
         {
             continue;
         }

@@ -1743,3 +1743,56 @@ fn test_go_cgo_preamble_plus_build_and_block_line_directives_preserved_in_body()
     assert_ne!(ev_ldir_a.sig, ev_ldir_b.sig);
     assert_eq!(ev_non_a.sig, ev_non_b.sig);
 }
+
+#[test]
+fn test_ts_leading_union_and_intersection_pipe_formatting_invariant() {
+    // Arrange: inline vs oxfmt/prettier leading-`|` union and leading-`&` intersection
+    let inline_union = "export type BuiltinReporterName = 'default' | 'verbose' | 'dot';\n";
+    let wrapped_union = concat!(
+        "export type BuiltinReporterName =\n",
+        "  | 'default'\n",
+        "  | 'verbose'\n",
+        "  | 'dot';\n",
+    );
+    let changed_union = "export type BuiltinReporterName = 'default' | 'verbose' | 'json';\n";
+    let single_plain = "export type Solo = 'default';\n";
+    let single_pipe = "export type Solo =\n  | 'default';\n";
+    let inline_inter = "export type Merged = Foo & Bar;\n";
+    let wrapped_inter = "export type Merged =\n  & Foo\n  & Bar;\n";
+    let union_vs_inter = "export type Merged = Foo | Bar;\n";
+
+    let extract = |src: &str, sym: &str, slice: SliceKind| {
+        let tree = parse_source(LanguageId::TypeScript, src).unwrap();
+        let parsed = ParsedSource::new(LanguageId::TypeScript, src.to_owned(), tree);
+        extract_from_tree_cached(&parsed, Some(sym), slice, "types.ts").unwrap()
+    };
+
+    // Act & Assert: leading `|` / `&` is formatter-invariant across value, signature, and body
+    for slice in [SliceKind::Value, SliceKind::Signature, SliceKind::Body] {
+        assert_eq!(
+            extract(inline_union, "BuiltinReporterName", slice).sig,
+            extract(wrapped_union, "BuiltinReporterName", slice).sig,
+            "union leading pipe should match for {slice}"
+        );
+        assert_ne!(
+            extract(inline_union, "BuiltinReporterName", slice).sig,
+            extract(changed_union, "BuiltinReporterName", slice).sig,
+            "union member change must trigger drift for {slice}"
+        );
+        assert_eq!(
+            extract(single_plain, "Solo", slice).sig,
+            extract(single_pipe, "Solo", slice).sig,
+            "single-member leading pipe should match for {slice}"
+        );
+        assert_eq!(
+            extract(inline_inter, "Merged", slice).sig,
+            extract(wrapped_inter, "Merged", slice).sig,
+            "intersection leading & should match for {slice}"
+        );
+        assert_ne!(
+            extract(inline_inter, "Merged", slice).sig,
+            extract(union_vs_inter, "Merged", slice).sig,
+            "union vs intersection must remain distinct for {slice}"
+        );
+    }
+}
