@@ -1290,6 +1290,9 @@ fn test_markdown_pass49_type2_interrupts_para_before_indented_code_and_refdef() 
 
 #[test]
 fn test_markdown_claim_text_for_gfm_table_row_and_blank_separated_before_heading() {
+    use std::fmt::Write as _;
+    use std::time::{Duration, Instant};
+
     // Arrange
     let dir = TempDir::new().unwrap();
     fs::write(
@@ -1322,4 +1325,24 @@ fn test_markdown_claim_text_for_gfm_table_row_and_blank_separated_before_heading
     );
     assert_eq!(res.directives[1].claim_text, "=== \"Windows\"");
     assert_eq!(res.directives[2].claim_text, "## Direct Heading Target");
+
+    // Adversarial O(N) perf check: huge paragraph + 2,000 blank-separated directives before heading
+    let mut adv = String::with_capacity(400_000);
+    for _ in 0..4_000 {
+        adv.push_str("Paragraph line content repeated for preceding-claim cache test.\n");
+    }
+    for i in 0..2_000 {
+        writeln!(adv, "\n<!-- claimlock: src/f{i}.rs (exists) -->").unwrap();
+    }
+    adv.push_str("\n## Next Heading\n");
+    let t0 = Instant::now();
+    let raw = super::scan_markdown_or_html(&adv, true);
+    let elapsed = t0.elapsed();
+    assert_eq!(raw.len(), 2_000);
+    assert!(raw[0].claim_text.starts_with("Paragraph line content"));
+    assert_eq!(raw[0].claim_text, raw[1_999].claim_text);
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "expected O(N) preceding-claim caching before heading, took {elapsed:?}"
+    );
 }

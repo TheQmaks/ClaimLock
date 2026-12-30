@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use regex::{Regex, RegexBuilder};
 
 use crate::errors::ClaimLockError;
@@ -6,7 +8,7 @@ use crate::models::{CompactEvidence, EvidenceResult, SliceKind};
 
 use super::cache::TreeMemoKey;
 use super::{
-    ParsedSource, SymbolLookup, extract_symbol, extract_whole_file, resolve_symbol_matches,
+    ParsedSource, SymbolLookup, extract_resolved_symbol, extract_whole_file, resolve_symbol_matches,
 };
 
 const MAX_DEP_REGEX_SIZE_BYTES: usize = 1024 * 1024;
@@ -60,6 +62,34 @@ fn matches_dep_segment_prefix(candidate: &str, pat: &str) -> bool {
         || rest.starts_with("::")
         || rest.starts_with('/')
         || rest.starts_with(':')
+}
+
+pub(crate) enum DepFilterStrip<'a> {
+    None,
+    WholeFile,
+    Symbol(&'a str),
+}
+
+/// Strips a trailing `[dep=...]` or `[dep~=...]` filter from a selector without compiling
+/// any regex.
+pub(crate) fn strip_dep_filter_base(selector: &str) -> DepFilterStrip<'_> {
+    let trimmed = selector.trim();
+    if !trimmed.ends_with(']') {
+        return DepFilterStrip::None;
+    }
+    let Some(open_idx) = find_matching_trailing_bracket(trimmed) else {
+        return DepFilterStrip::None;
+    };
+    let inner = trimmed[open_idx + 1..trimmed.len() - 1].trim();
+    if strip_dep_predicate_key(inner).is_none() {
+        return DepFilterStrip::None;
+    }
+    let prefix = trimmed[..open_idx].trim();
+    if prefix.is_empty() {
+        DepFilterStrip::WholeFile
+    } else {
+        DepFilterStrip::Symbol(prefix)
+    }
 }
 
 /// Splits an optional trailing dependency filter (`[dep="..."]` or `[dep~="..."]`) from a
@@ -210,26 +240,57 @@ fn parse_quoted_value(input: &str, preserve_unknown_escapes: bool) -> Option<Str
     (closed && chars.next().is_none() && !out.is_empty()).then_some(out)
 }
 
-pub(super) fn extract_filtered_deps(
+fn resolve_unfiltered_deps(
     parsed: &ParsedSource,
     base_sel: Option<&str>,
+    target_label: &str,
+) -> Result<(Option<TreeMemoKey>, Arc<str>), ClaimLockError> {
+    match base_sel {
+        None => {
+            let base_key = TreeMemoKey::WholeFile(SliceKind::Deps);
+            if let Some(hit) = parsed.get_unfiltered_deps(&base_key) {
+                return Ok((Some(base_key), hit));
+            }
+            let raw: Arc<str> =
+                Arc::from(extract_whole_file(parsed, SliceKind::Deps, target_label)?.canonical);
+            parsed.insert_unfiltered_deps(base_key.clone(), Arc::clone(&raw));
+            Ok((Some(base_key), raw))
+        }
+        Some(sym_sel) => {
+            let sym = match resolve_symbol_matches(parsed, sym_sel, SliceKind::Deps, target_label)?
+            {
+                SymbolLookup::Unique(sym) => sym,
+                SymbolLookup::Exists => {
+                    return Err(ClaimLockError::broken_target(
+                        target_label,
+                        format!("symbol '{sym_sel}' not found"),
+                    ));
+                }
+            };
+            let base_key = TreeMemoKey::for_symbol(parsed.lang_id(), &sym, SliceKind::Deps);
+            if let Some(ref key) = base_key
+                && let Some(hit) = parsed.get_unfiltered_deps(key)
+            {
+                return Ok((base_key, hit));
+            }
+            let raw: Arc<str> = Arc::from(
+                extract_resolved_symbol(parsed, &sym, sym_sel, SliceKind::Deps, target_label)?
+                    .canonical,
+            );
+            if let Some(ref key) = base_key {
+                parsed.insert_unfiltered_deps(key.clone(), Arc::clone(&raw));
+            }
+            Ok((base_key, raw))
+        }
+    }
+}
+
+fn filter_deps_evidence(
+    raw_deps: &str,
     filter: &DepFilter,
     slice_kind: SliceKind,
     target_label: &str,
 ) -> Result<EvidenceResult, ClaimLockError> {
-    if !matches!(slice_kind, SliceKind::Deps | SliceKind::Exists) {
-        return Err(ClaimLockError::unsupported_slice(
-            target_label,
-            format!(
-                "dependency filter '{}' is only supported with 'deps' or 'exists' slices",
-                filter.display_label()
-            ),
-        ));
-    }
-    let raw_deps = match base_sel {
-        None => extract_whole_file(parsed, SliceKind::Deps, target_label)?.canonical,
-        Some(sym_sel) => extract_symbol(parsed, sym_sel, SliceKind::Deps, target_label)?.canonical,
-    };
     let matched: Vec<&str> = raw_deps
         .lines()
         .filter(|line| !line.is_empty() && filter.matches(line))
@@ -247,6 +308,26 @@ pub(super) fn extract_filtered_deps(
     }
 }
 
+pub(super) fn extract_filtered_deps(
+    parsed: &ParsedSource,
+    base_sel: Option<&str>,
+    filter: &DepFilter,
+    slice_kind: SliceKind,
+    target_label: &str,
+) -> Result<EvidenceResult, ClaimLockError> {
+    if !matches!(slice_kind, SliceKind::Deps | SliceKind::Exists) {
+        return Err(ClaimLockError::unsupported_slice(
+            target_label,
+            format!(
+                "dependency filter '{}' is only supported with 'deps' or 'exists' slices",
+                filter.display_label()
+            ),
+        ));
+    }
+    let (_, raw_deps) = resolve_unfiltered_deps(parsed, base_sel, target_label)?;
+    filter_deps_evidence(&raw_deps, filter, slice_kind, target_label)
+}
+
 pub(super) fn extract_filtered_deps_compact(
     parsed: &ParsedSource,
     base_sel: Option<&str>,
@@ -254,35 +335,35 @@ pub(super) fn extract_filtered_deps_compact(
     slice_kind: SliceKind,
     target_label: &str,
 ) -> Result<CompactEvidence, ClaimLockError> {
-    let base_node_id = match base_sel {
-        None => None,
-        Some(sym_sel) => {
-            if !matches!(slice_kind, SliceKind::Deps | SliceKind::Exists) {
-                return extract_filtered_deps(parsed, base_sel, filter, slice_kind, target_label)
-                    .map(CompactEvidence::from);
-            }
-            match resolve_symbol_matches(parsed, sym_sel, SliceKind::Deps, target_label)? {
-                SymbolLookup::Unique(sym) => Some(sym.node.id()),
-                SymbolLookup::Exists => None,
-            }
-        }
-    };
-    let key = TreeMemoKey::FilteredDeps {
-        base_node_id,
+    if !matches!(slice_kind, SliceKind::Deps | SliceKind::Exists) {
+        return Err(ClaimLockError::unsupported_slice(
+            target_label,
+            format!(
+                "dependency filter '{}' is only supported with 'deps' or 'exists' slices",
+                filter.display_label()
+            ),
+        ));
+    }
+    let (base_key, raw_deps) = resolve_unfiltered_deps(parsed, base_sel, target_label)?;
+    let memo_key = base_key.map(|key| TreeMemoKey::FilteredDeps {
+        base_key: Box::new(key),
         filter_key: filter.cache_key(),
         slice_kind,
-    };
-    if let Some(hit) = parsed.get_memo(&key) {
+    });
+    if let Some(ref key) = memo_key
+        && let Some(hit) = parsed.get_memo(key)
+    {
         return Ok(hit);
     }
-    let compact = CompactEvidence::from(extract_filtered_deps(
-        parsed,
-        base_sel,
+    let compact = CompactEvidence::from(filter_deps_evidence(
+        &raw_deps,
         filter,
         slice_kind,
         target_label,
     )?);
-    parsed.insert_memo(key, compact.clone());
+    if let Some(key) = memo_key {
+        parsed.insert_memo(key, compact.clone());
+    }
     Ok(compact)
 }
 

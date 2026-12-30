@@ -542,12 +542,14 @@ fn test_rust_trait_impl_fallback_and_double_colon_selectors() {
     let by_trait_dot = ex(&mut reg, "ImplName::FromStr.from_str", SliceKind::Body);
     let assoc_const = ex(&mut reg, "ImplName::DEFAULT", SliceKind::Value);
     let nested_trait = ex(&mut reg, "nested::S::default", SliceKind::Signature);
+    let nested_mixed = ex(&mut reg, "nested::S::Default.default", SliceKind::Signature);
 
     // Assert
     assert_eq!(by_dot.sig, by_trait_dot.sig);
     assert_eq!(by_colons.sig, by_trait_dot.sig);
     assert_eq!(by_trait_colons.sig, by_trait_dot.sig);
     assert_eq!(assoc_const.snapshot.as_deref(), Some("\"cpython\""));
+    assert_eq!(nested_trait.sig, nested_mixed.sig);
     assert!(
         nested_trait
             .snapshot

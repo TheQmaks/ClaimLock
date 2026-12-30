@@ -198,11 +198,11 @@ fn strip_markdown_links(input: &str) -> String {
     out
 }
 
-fn count_backtick_run(bytes: &[u8], start: usize) -> usize {
+pub(super) fn count_backtick_run(bytes: &[u8], start: usize) -> usize {
     bytes[start..].iter().take_while(|&&b| b == b'`').count()
 }
 
-fn is_backslash_escaped(bytes: &[u8], idx: usize) -> bool {
+pub(super) fn is_backslash_escaped(bytes: &[u8], idx: usize) -> bool {
     let mut backslashes = 0usize;
     let mut cur = idx;
     while cur > 0 && bytes[cur - 1] == b'\\' {
@@ -212,7 +212,7 @@ fn is_backslash_escaped(bytes: &[u8], idx: usize) -> bool {
     backslashes % 2 == 1
 }
 
-fn compute_last_backtick_run_positions(bytes: &[u8]) -> HashMap<usize, usize> {
+pub(super) fn compute_last_backtick_run_positions(bytes: &[u8]) -> HashMap<usize, usize> {
     let mut last_pos = HashMap::new();
     let mut i = 0usize;
     while let Some(rel) = memchr::memchr(b'`', &bytes[i..]) {

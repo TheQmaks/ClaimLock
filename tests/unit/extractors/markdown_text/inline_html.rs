@@ -89,3 +89,31 @@ fn test_type6_html_block_open_commonmark_4_6() {
         );
     }
 }
+
+#[test]
+fn test_strip_inline_mdx_comments_linear_and_handles_lone_backtick_and_escapes() {
+    // Lone backtick and backslash-escaped braces/backticks
+    assert_eq!(
+        strip_inline_mdx_comments("Use ` backtick {/* claimlock: a.rs (exists) */}"),
+        "Use ` backtick "
+    );
+    assert_eq!(
+        strip_inline_mdx_comments("Title \\{/* literal */} {/* claimlock: a.rs (exists) */}"),
+        "Title \\{/* literal */} "
+    );
+    assert_eq!(
+        strip_inline_mdx_comments("Code `{/* literal */}` {/* strip */}"),
+        "Code `{/* literal */}` "
+    );
+
+    // Adversarial unclosed `{/*` payload must complete in linear time
+    let payload = "{/*".repeat(50_000);
+    let start = Instant::now();
+    let stripped = strip_inline_mdx_comments(&payload);
+    let elapsed = start.elapsed();
+    assert_eq!(stripped.len(), payload.len());
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "adversarial strip_inline_mdx_comments took too long: {elapsed:?}"
+    );
+}

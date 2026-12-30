@@ -7,7 +7,7 @@ use crate::extractors::languages::{
     extract_python_imports_checked, extract_python_root_wildcards, js_root_shadows_require,
 };
 
-use super::cache::CachedImports;
+use super::cache::{CachedImports, TreeMemoKey};
 use super::deps::SubtreeDepsKey;
 use super::import_lookup::{compute_import_bounds, max_dot_segments_in_multi};
 use super::java_scope::{JavaTypeMembers, extract_java_package, partition_java_imports};
@@ -129,6 +129,7 @@ pub(super) struct SubtreeCaches {
     pub(super) norm: HashMap<SubtreeNormKey, Arc<NormFragment>>,
     pub(super) snapshot: HashMap<usize, Arc<str>>,
     pub(super) deps: HashMap<SubtreeDepsKey, Arc<BTreeSet<String>>>,
+    pub(super) unfiltered_deps: HashMap<TreeMemoKey, Arc<str>>,
     pub(super) prefix_slice_errors: HashMap<(usize, usize), bool>,
     pub(super) java_record_components: HashMap<usize, Option<Arc<HashSet<String>>>>,
     pub(super) java_type_params: HashMap<usize, Option<Arc<HashSet<String>>>>,

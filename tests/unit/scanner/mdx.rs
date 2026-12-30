@@ -108,3 +108,58 @@ fn test_mdx_heading_slug_strips_inline_jsx_comments() {
     // Assert
     assert_eq!(slug, "context-length");
 }
+
+#[test]
+fn test_mdx_unified_coexistence_nested_disabled_backtick_isolation_and_multiline_inline() {
+    // Arrange
+    let dir = TempDir::new().unwrap();
+    fs::write(
+        dir.path().join("edge.mdx"),
+        concat!(
+            "MDX uses `{/* comment */}` syntax. <!-- claimlock: src/after_code.rs (exists) -->\n\n",
+            "{/* note */} <!-- claimlock: src/after_jsx.rs (exists) -->\n\n",
+            "Disabled HTML inside JSX:\n",
+            "{/*\n",
+            "<!--\n",
+            "claimlock: fake/disabled_multi.rs (exists)\n",
+            "-->\n",
+            "*/}\n\n",
+            "{/* note about ` syntax */}\n",
+            "{/* claimlock: src/after_jsx_tick.rs (exists) */}\n",
+            "See `docs`\n\n",
+            "Inline multiline claim. {/*\n",
+            "claimlock: src/inline_multi.rs (exists)\n",
+            "*/}\n",
+        ),
+    )
+    .unwrap();
+
+    // Act
+    let res = scan_file(dir.path(), "edge.mdx").unwrap();
+
+    // Assert
+    assert_eq!(res.errors, Vec::new());
+    let pairs: Vec<(String, String)> = res
+        .directives
+        .iter()
+        .map(|d| (d.target(), d.claim_text.clone()))
+        .collect();
+    assert_eq!(
+        pairs,
+        vec![
+            (
+                "src/after_code.rs".to_owned(),
+                "MDX uses `{/* comment */}` syntax.".to_owned(),
+            ),
+            (
+                "src/after_jsx.rs".to_owned(),
+                "Disabled HTML inside JSX:".to_owned(),
+            ),
+            ("src/after_jsx_tick.rs".to_owned(), "See `docs`".to_owned()),
+            (
+                "src/inline_multi.rs".to_owned(),
+                "Inline multiline claim.".to_owned(),
+            ),
+        ]
+    );
+}

@@ -54,6 +54,7 @@ use crate::models::{CompactEvidence, EvidenceResult, IssueKind, SliceKind};
 
 pub(crate) use self::cache::ParsedSource;
 use self::cache::{AstVisitCharger, ExtractionBudget, SubtreeNormKey, TreeMemoKey};
+pub(crate) use self::dep_filter::{DepFilterStrip, strip_dep_filter_base};
 use self::dep_filter::{
     extract_filtered_deps, extract_filtered_deps_compact, split_dep_filter_selector,
 };
@@ -442,7 +443,7 @@ pub(super) fn extract_symbol(
     extract_resolved_symbol(parsed, &sym, selector, slice_kind, target_label)
 }
 
-fn extract_resolved_symbol(
+pub(super) fn extract_resolved_symbol(
     parsed: &ParsedSource,
     sym: &SymbolMatch<'_>,
     selector: &str,

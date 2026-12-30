@@ -1582,9 +1582,10 @@ fn test_refs_rust_colon_paths_and_trait_impl_selectors() {
     )
     .unwrap();
     let engine = ClaimLockEngine::new(dir.path().to_path_buf());
-    engine.lock(&default_prune_lock()).unwrap();
+    let lock_rep = engine.lock(&default_prune_lock()).unwrap();
+    assert_eq!(lock_rep.errors, Vec::new());
 
-    // Act & Assert: `::` vs `.` and trait-omitted queries match in non-exact mode
+    // Act & Assert: `::` vs `.`, trait-omitted, and `[dep=...]` queries match in non-exact mode
     assert_eq!(
         engine
             .refs("src/env.rs#EnvVars.API_URL", false)
@@ -1622,4 +1623,26 @@ fn test_refs_rust_colon_paths_and_trait_impl_selectors() {
         engine.refs("src/env.rs#EnvVars.API_URL", true).unwrap(),
         Vec::new()
     );
+}
+
+#[test]
+fn test_target_matches_query_strips_trailing_dep_filter_for_rust_and_java() {
+    assert!(target_matches_query(
+        "src/env.rs#ImplName::FromStr.from_str[dep=\"pubgrub\"]",
+        "src/env.rs",
+        Some("ImplName::from_str"),
+        false,
+    ));
+    assert!(target_matches_query(
+        "src/Gson.java#Gson.fromJson(Reader, Type)[dep=\"jackson\"]",
+        "src/Gson.java",
+        Some("Gson.fromJson(java.io.Reader, java.lang.reflect.Type)"),
+        false,
+    ));
+    assert!(!target_matches_query(
+        "src/env.rs#ImplName::FromStr.from_str[dep=\"pubgrub\"]",
+        "src/env.rs",
+        Some("ImplName::FromStr.from_str[dep=\"serde\"]"),
+        false,
+    ));
 }

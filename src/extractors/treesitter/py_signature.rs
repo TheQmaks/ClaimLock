@@ -12,6 +12,7 @@ pub(super) enum SigMode {
     Body,
     Signature,
     PyType,
+    PyMeta,
 }
 
 impl SigMode {
@@ -30,6 +31,31 @@ impl SigMode {
     pub(super) const fn is_py_type(self) -> bool {
         matches!(self, Self::PyType)
     }
+
+    pub(super) fn for_python_child(self, node_kind: &str) -> Self {
+        if self == Self::Signature && node_kind == "type" {
+            Self::PyType
+        } else if self == Self::PyType && is_py_non_type_expr_kind(node_kind) {
+            Self::PyMeta
+        } else {
+            self
+        }
+    }
+}
+
+pub(super) fn is_py_non_type_expr_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "call"
+            | "argument_list"
+            | "keyword_argument"
+            | "lambda"
+            | "list_comprehension"
+            | "dictionary_comprehension"
+            | "set_comprehension"
+            | "generator_expression"
+            | "conditional_expression"
+    )
 }
 
 pub(super) struct PyAnnotatedSplit<'tree> {
@@ -41,10 +67,10 @@ pub(super) struct PyAnnotatedSplit<'tree> {
     pub(super) doc_meta_ranges: Vec<(usize, usize)>,
 }
 
-/// Inspects a Python `generic_type` or `subscript` node and returns `Some(...)` when it is an
-/// `Annotated[T, ...]` expression containing at least one PEP 727 `Doc("...")` metadata call
-/// with a pure string-literal argument.
-pub(super) fn split_py_annotated_doc<'tree>(
+/// Inspects a Python `generic_type` or `subscript` node and returns `Some(...)` for any
+/// `Annotated[T, meta...]` expression, partitioning PEP 727 `Doc("...")` prose arguments from
+/// runtime metadata arguments so runtime metadata is never normalized as a type union.
+pub(super) fn split_py_annotated<'tree>(
     node: Node<'tree>,
     src: &[u8],
     comment_kinds: &[&str],
@@ -75,10 +101,6 @@ pub(super) fn split_py_annotated_doc<'tree>(
         }
     }
 
-    if doc_meta_ranges.is_empty() {
-        return None;
-    }
-
     Some(PyAnnotatedSplit {
         is_generic_type,
         value_node,
@@ -87,6 +109,17 @@ pub(super) fn split_py_annotated_doc<'tree>(
         kept_meta,
         doc_meta_ranges,
     })
+}
+
+/// Inspects a Python `generic_type` or `subscript` node and returns `Some(...)` when it is an
+/// `Annotated[T, ...]` expression containing at least one PEP 727 `Doc("...")` metadata call
+/// with a pure string-literal argument.
+pub(super) fn split_py_annotated_doc<'tree>(
+    node: Node<'tree>,
+    src: &[u8],
+    comment_kinds: &[&str],
+) -> Option<PyAnnotatedSplit<'tree>> {
+    split_py_annotated(node, src, comment_kinds).filter(|s| !s.doc_meta_ranges.is_empty())
 }
 
 /// Returns `true` when `node` is a Python PEP 604 `|` type union or a

@@ -261,6 +261,17 @@ pub(crate) fn lookup_rust_fallback_matches<'a>(
         if let Some(matches) = index.get(&dot_norm) {
             return Ok(Some(RustFallbackMatches::Borrowed(matches)));
         }
+        if let Some((left, member)) = selector.rsplit_once('.')
+            && let Some((ty_prefix, trait_name)) = left.rsplit_once("::")
+            && !ty_prefix.is_empty()
+            && !trait_name.is_empty()
+            && !member.is_empty()
+        {
+            let mixed_sel = format!("{}::{trait_name}.{member}", ty_prefix.replace("::", "."));
+            if let Some(matches) = index.get(&mixed_sel) {
+                return Ok(Some(RustFallbackMatches::Borrowed(matches)));
+            }
+        }
         let parts: Vec<&str> = selector.split("::").collect();
         if parts.len() >= 3 && !parts.iter().any(|p| p.is_empty()) {
             let n = parts.len();

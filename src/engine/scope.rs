@@ -16,6 +16,7 @@ use crate::extractors::languages::{
     LanguageId, language_for_path, normalize_java_overload_selector_qualified,
 };
 use crate::extractors::markdown_text::parse_markdown_selector;
+use crate::extractors::treesitter::{DepFilterStrip, strip_dep_filter_base};
 use crate::models::format_target;
 
 use super::CheckOptions;
@@ -69,6 +70,17 @@ pub(super) fn target_parts_match_query(
     if b_sel == q_sel || selector_encompasses(b_sel, q_sel) || selector_encompasses(q_sel, b_sel) {
         return true;
     }
+
+    let b_sel = if matches!(strip_dep_filter_base(q_sel), DepFilterStrip::None)
+        && let DepFilterStrip::Symbol(base) = strip_dep_filter_base(b_sel)
+    {
+        if base == q_sel || selector_encompasses(base, q_sel) || selector_encompasses(q_sel, base) {
+            return true;
+        }
+        base
+    } else {
+        b_sel
+    };
 
     if language_for_path(b_path) == Some(LanguageId::Java) {
         return java_overload_selectors_match(b_sel, q_sel);

@@ -176,3 +176,61 @@ fn test_dep_filter_symbol_scoped_regex_and_unsupported_slice() {
         }
     ));
 }
+
+#[test]
+fn test_dep_filter_go_implicit_multi_const_does_not_collide_in_memo() {
+    use crate::extractors::languages::{LanguageId, parse_source};
+    use crate::extractors::treesitter::{ParsedSource, extract_compact_from_tree_cached};
+
+    // Arrange: C and D share the same Go const_spec node but inherit distinct value expressions
+    let src = concat!(
+        "package p\n",
+        "import (\n",
+        "    \"example.com/pkg/a\"\n",
+        "    \"example.com/pkg/b\"\n",
+        ")\n",
+        "const (\n",
+        "    A, B = a.Foo(), b.Bar()\n",
+        "    C, D\n",
+        ")\n",
+    );
+    let tree = parse_source(LanguageId::Go, src).unwrap();
+    let parsed = ParsedSource::new(LanguageId::Go, src.to_owned(), tree);
+
+    // Act: compact extraction (used by `claimlock check`) must isolate C's and D's filtered deps
+    let c_a = extract_compact_from_tree_cached(
+        &parsed,
+        Some("C[dep=\"example.com/pkg/a\"]"),
+        SliceKind::Exists,
+        "consts.go#C[dep=\"example.com/pkg/a\"]",
+    )
+    .unwrap();
+    let d_a = extract_compact_from_tree_cached(
+        &parsed,
+        Some("D[dep=\"example.com/pkg/a\"]"),
+        SliceKind::Exists,
+        "consts.go#D[dep=\"example.com/pkg/a\"]",
+    )
+    .unwrap_err();
+    let d_b = extract_compact_from_tree_cached(
+        &parsed,
+        Some("D[dep=\"example.com/pkg/b\"]"),
+        SliceKind::Deps,
+        "consts.go#D[dep=\"example.com/pkg/b\"]",
+    )
+    .unwrap();
+
+    // Assert
+    assert!(c_a.snapshot.is_none());
+    assert!(matches!(
+        d_a,
+        ClaimLockError::TargetResolution {
+            kind: IssueKind::Broken,
+            ..
+        }
+    ));
+    assert_eq!(
+        d_b.snapshot.as_deref(),
+        Some("call:example.com/pkg/b.Bar\nimport:example.com/pkg/b")
+    );
+}

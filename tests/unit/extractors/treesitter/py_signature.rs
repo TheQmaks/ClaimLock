@@ -150,6 +150,58 @@ fn test_python_signature_normalizes_pep604_optional_and_union_types_only_in_anno
 }
 
 #[test]
+fn test_python_annotated_runtime_metadata_pipe_remains_order_sensitive() {
+    // Non-commutative `|` inside Annotated runtime metadata must remain order-sensitive (with or without Doc)
+    let dir = TempDir::new().unwrap();
+    let meta_a = concat!(
+        "from typing import Annotated\n",
+        "from annotated_doc import Doc\n",
+        "def endpoint(cfg: Annotated[dict, Field(default=BASE | OVERRIDE)]) -> None:\n",
+        "    pass\n",
+        "def endpoint_doc(cfg: Annotated[dict, Doc(\"d\"), Field(default=BASE | OVERRIDE)]) -> None:\n",
+        "    pass\n",
+    );
+    let meta_b = meta_a.replace("BASE | OVERRIDE", "OVERRIDE | BASE");
+    fs::write(dir.path().join("meta_a.py"), meta_a).unwrap();
+    fs::write(dir.path().join("meta_b.py"), meta_b).unwrap();
+    let mut reg = ExtractorRegistry::new();
+    let ma1 = reg
+        .extract(
+            dir.path(),
+            "meta_a.py",
+            Some("endpoint"),
+            SliceKind::Signature,
+        )
+        .unwrap();
+    let mb1 = reg
+        .extract(
+            dir.path(),
+            "meta_b.py",
+            Some("endpoint"),
+            SliceKind::Signature,
+        )
+        .unwrap();
+    let ma2 = reg
+        .extract(
+            dir.path(),
+            "meta_a.py",
+            Some("endpoint_doc"),
+            SliceKind::Signature,
+        )
+        .unwrap();
+    let mb2 = reg
+        .extract(
+            dir.path(),
+            "meta_b.py",
+            Some("endpoint_doc"),
+            SliceKind::Signature,
+        )
+        .unwrap();
+    assert_ne!(ma1.sig, mb1.sig);
+    assert_ne!(ma2.sig, mb2.sig);
+}
+
+#[test]
 fn test_python_function_and_method_parameter_selectors_value_signature_and_exists() {
     // Arrange
     let dir = TempDir::new().unwrap();

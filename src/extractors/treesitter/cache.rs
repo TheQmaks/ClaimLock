@@ -56,7 +56,7 @@ pub(super) struct CachedImports {
 pub(super) enum TreeMemoKey {
     WholeFile(SliceKind),
     FilteredDeps {
-        base_node_id: Option<usize>,
+        base_key: Box<Self>,
         filter_key: String,
         slice_kind: SliceKind,
     },
@@ -419,6 +419,12 @@ impl ParsedSource {
     }
     pub(super) fn insert_subtree_deps(&self, key: SubtreeDepsKey, deps: Arc<BTreeSet<String>>) {
         self.insert_subtree_cached(|c| &mut c.deps, key, deps);
+    }
+    pub(super) fn get_unfiltered_deps(&self, key: &TreeMemoKey) -> Option<Arc<str>> {
+        self.get_subtree_cached(|c| &c.unfiltered_deps, key)
+    }
+    pub(super) fn insert_unfiltered_deps(&self, key: TreeMemoKey, deps: Arc<str>) {
+        self.insert_subtree_cached(|c| &mut c.unfiltered_deps, key, deps);
     }
 
     fn get_or_insert_cached<K: Eq + std::hash::Hash, V: Clone>(

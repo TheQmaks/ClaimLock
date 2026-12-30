@@ -24,7 +24,7 @@ use super::normalize_helpers::{
 };
 use super::py_signature::{
     SigMode, build_py_annotated_tokens, build_py_union_tokens, is_py_union_type_node,
-    split_py_annotated_doc,
+    split_py_annotated,
 };
 use super::{
     AstVisitCharger, ExtractionBudget, ParsedSource, SubtreeNormKey, is_js_ts_language,
@@ -495,9 +495,8 @@ fn emit_norm_composite(
             child_iota_mode,
             trailing_commas.contains(child.id()),
         );
-        if ctx.sig_mode.is_signature() && ctx.spec.id == LanguageId::Python && node.kind() == "type"
-        {
-            child_ctx.sig_mode = SigMode::PyType;
+        if ctx.spec.id == LanguageId::Python {
+            child_ctx.sig_mode = ctx.sig_mode.for_python_child(node.kind());
         }
         emit_norm_node_with_iota(child, child_ctx, depth + 1, sink)?;
         if let Some(tracker) = go_iota.as_mut() {
@@ -647,14 +646,16 @@ fn try_emit_py_signature_type(
     depth: usize,
     sink: &mut NormSink<'_>,
 ) -> Result<bool, ClaimLockError> {
+    if !ctx.sig_mode.is_py_type() {
+        return Ok(false);
+    }
     let mut emit_sub = |n: Node<'_>, sub_ctx: NormContext<'_>, buf: &mut Vec<String>| {
         let mut sub = NormSink::new(sink.visits.budget.as_deref_mut(), ctx.target_label);
         emit_norm_node_with_iota(n, sub_ctx, depth + 1, &mut sub)?;
         buf.extend(sub.out);
         Ok(())
     };
-    if ctx.sig_mode.is_py_type()
-        && is_py_union_type_node(node, ctx.src, ctx.spec.comment_kinds)
+    if is_py_union_type_node(node, ctx.src, ctx.spec.comment_kinds)
         && let Some(tokens) =
             build_py_union_tokens(node, ctx.src, ctx.spec.comment_kinds, |m, b| {
                 emit_sub(m, ctx, b)
@@ -663,12 +664,12 @@ fn try_emit_py_signature_type(
         sink.out.extend(tokens);
         return Ok(true);
     }
-    if let Some(split) = split_py_annotated_doc(node, ctx.src, ctx.spec.comment_kinds) {
+    if let Some(split) = split_py_annotated(node, ctx.src, ctx.spec.comment_kinds) {
         let tokens = build_py_annotated_tokens(&split, |n, keep_ty, b| {
-            let next_mode = if keep_ty && ctx.sig_mode.is_py_type() {
+            let next_mode = if keep_ty {
                 SigMode::PyType
             } else {
-                SigMode::Signature
+                SigMode::PyMeta
             };
             emit_sub(
                 n,
