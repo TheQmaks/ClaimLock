@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/TheQmaks/ClaimLock/actions/workflows/ci.yml"><img src="https://github.com/TheQmaks/ClaimLock/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <img src="https://img.shields.io/badge/version-v0.3.0-22d3ee" alt="Version v0.3.0" />
+  <a href="https://crates.io/crates/claimlock"><img src="https://img.shields.io/crates/v/claimlock.svg?color=22d3ee" alt="crates.io" /></a>
   <img src="https://img.shields.io/badge/MSRV-1.88-dea584?logo=rust" alt="Rust MSRV 1.88" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/unsafe-forbidden-10b981" alt="unsafe_code = forbid" />
@@ -124,7 +124,10 @@ Expand-Archive $Archive -DestinationPath . -Force
 #### Build from source (Cargo)
 
 ```bash
-# Install from GitHub (pinned release tag)
+# Install from crates.io
+cargo install claimlock --locked
+
+# Or from GitHub (pinned release tag)
 cargo install --locked --git https://github.com/TheQmaks/ClaimLock --tag v0.3.0
 
 # Or build from a local checkout
