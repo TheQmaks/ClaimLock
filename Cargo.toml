@@ -1,6 +1,6 @@
 [package]
 name = "claimlock"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 description = "Deterministic offline CLI linter and typed AST lockfile for non-compiler-checked claims across docs, agent instructions, configs, and polyglot codebases"
 license = "MIT"
