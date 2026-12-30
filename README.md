@@ -79,7 +79,7 @@ Download a release archive and verify its SHA-256 against `SHA256SUMS.txt` from 
 Linux / macOS:
 
 ```bash
-VERSION="v0.3.0"
+VERSION="v0.4.0"
 # Pick one: x86_64-unknown-linux-musl | aarch64-unknown-linux-musl | aarch64-apple-darwin | x86_64-apple-darwin
 TARGET="x86_64-unknown-linux-musl"
 ARCHIVE="claimlock-${VERSION}-${TARGET}.tar.gz"
@@ -104,7 +104,7 @@ Windows (PowerShell):
 
 ```powershell
 $ErrorActionPreference = "Stop"
-$Version = "v0.3.0"
+$Version = "v0.4.0"
 $Archive = "claimlock-$Version-x86_64-pc-windows-msvc.zip"
 $Base = "https://github.com/TheQmaks/ClaimLock/releases/download/$Version"
 
@@ -128,7 +128,7 @@ Expand-Archive $Archive -DestinationPath . -Force
 cargo install claimlock --locked
 
 # Or from GitHub (pinned release tag)
-cargo install --locked --git https://github.com/TheQmaks/ClaimLock --tag v0.3.0
+cargo install --locked --git https://github.com/TheQmaks/ClaimLock --tag v0.4.0
 
 # Or build from a local checkout
 cargo install --path . --locked
@@ -169,7 +169,7 @@ claimlock confirm docs/features.md            # Explicitly accept reviewed STALE
 
 ## Typed Evidence Slices
 
-Pick the narrowest slice that proves the claim so cosmetic edits (`black`, `ruff`, `prettier`, `rustfmt`), comments (stripped from `(body)` while preserving Go `//go:...` directives), Python docstrings, import alias renames, Java annotation reordering / field initializers / private class members, builtin call noise in `(deps)`, and local variable renames never trigger false alarms.
+Pick the narrowest slice that proves the claim so cosmetic edits (`black`, `ruff`, `prettier`, `rustfmt`), comments (stripped from `(body)`/`(value)` while preserving Go `//go:...` directives), Python docstrings and PEP 727 `Annotated[..., Doc("...")]` prose, Python PEP 604 `Optional`/`Union` syntax migrations, Go struct `gofmt` alignment, import alias renames, Java annotation reordering / field initializers / private class members, builtin call noise in `(deps)`, and local variable renames never trigger false alarms.
 <!-- claimlock: src/models.rs#SliceKind (signature) -->
 
 | Slice | What it hashes | Noise ignored | Best for |
@@ -190,9 +190,9 @@ Single native Rust binary with zero network calls and zero runtime dependencies:
 
 | Category | Formats | Capabilities |
 | :--- | :--- | :--- |
-| **AST languages** (`tree-sitter`) | Python, TypeScript/TSX, JavaScript/JSX, Go, Rust, Java | Qualified symbols (`Class.method`), `#default` exports, Java overload disambiguation, normalized `(signature)`/`(value)`/`(deps)`/`(body)` |
+| **AST languages** (`tree-sitter`) | Python, TypeScript/TSX, JavaScript/JSX, Go, Rust, Java | Qualified symbols (`Class.method`), Python parameter selectors (`fn.param`), Rust `::` & trait-impl fallback, `#default` exports, Java overload disambiguation, filtered `[dep="..."]`, normalized `(signature)`/`(value)`/`(deps)`/`(body)` |
 | **Structured configs** | JSON, YAML, TOML, XML (incl. Maven `pom.xml`), `.env` / `.env.*` | Key paths, stable list predicates (`[id="..."]`, `[~="..."]`), unquoted dotted XML keys, bounded streaming DoS caps |
-| **Docs & fallback** | Markdown (`#Heading` sections), any text file | CommonMark-aware comment scanning, heading/section extraction, normalized text fallback |
+| **Docs & fallback** | Markdown & MDX (`#Heading` sections), any text file | CommonMark-aware `<!-- ... -->` and MDX `{/* ... */}` comment scanning, heading/section extraction, normalized text fallback |
 
 ---
 
@@ -224,8 +224,14 @@ claimlock: <target_path>[#<selector>] [(<slice>)] [id=<slug>]
 - **Duplicate target+slice in one file:** disambiguate with `id=<slug>` (`[a-zA-Z0-9._-]+`) only when the same consumer file intentionally binds the exact same `(target, slice)` twice.
 
 <details>
-<summary><strong>Advanced selectors: Java overloads, JS/TS default exports, and structured config predicates</strong></summary>
+<summary><strong>Advanced selectors: dependency filters, Python params, Rust traits, Java overloads, JS/TS default exports, and structured config predicates</strong></summary>
 
+- **Targeted dependency filters (`(deps)` and `(exists)`):** Filter file- or symbol-level dependencies to a specific library/package prefix (`[dep="..."]`) or regex (`[dep~="..."]`) so unrelated import churn never triggers false alarms:
+  `crates/resolver/src/provider.rs#[dep="pubgrub"] (exists)`, `fastapi/responses.py#[dep="starlette.responses"] (deps)`, `crates/cli/src/run.rs#run[dep="dotenvy"] (exists)`, `src/Guardrail.java#[dep="com.fasterxml.jackson.databind.ObjectMapper"] (exists)`.
+- **Python parameter selectors:** Bind a single function/method parameter or its default value directly without hashing unrelated parameters:
+  `fastapi/applications.py#FastAPI.__init__.docs_url (value)` or `(signature)`.
+- **Rust `::` paths & trait-impl fallback:** Both `.` and `::` separators work (`src/env.rs#EnvVars::API_URL (value)`, `src/impl.rs#ImplName::FromStr::from_str (body)`). Unambiguous trait-impl methods also resolve directly via `#Type.method` / `#Type::method`; multi-trait collisions report exact `#Type::Trait.method` hints.
+- **MDX files (`.mdx`):** Use JSX comments `{/* claimlock: path/to/target (slice) */}` (valid in MDX v2/v3 parsers; HTML `<!-- ... -->` also remains supported).
 - **Java overloads & constructors:** disambiguate overloaded methods, constructors, and field/method name collisions by parameter types (generics, package prefixes, and whitespace are normalized):
   `src/Gson.java#Gson.fromJson(Reader, Type) (signature)`, `src/Gson.java#Gson.excluder() (signature)`. Bare overloaded names remain valid with `(exists)`.
 - **JavaScript/TypeScript default exports:** bind `export default ...`, `export { foo as default }`, and `export { default } from './mod'` using `#default` (e.g. `frontend/vite.config.ts#default (body)` or `(value)`).
@@ -266,7 +272,7 @@ The bundled `.pre-commit-hooks.yaml` runs `claimlock-check` with `pass_filenames
 ```yaml
 repos:
   - repo: https://github.com/TheQmaks/ClaimLock
-    rev: v0.3.0
+    rev: v0.4.0
     hooks:
       - id: claimlock-check
 ```
@@ -284,7 +290,7 @@ jobs:
   claimlock:
     runs-on: ubuntu-latest
     env:
-      CLAIMLOCK_VERSION: v0.3.0
+      CLAIMLOCK_VERSION: v0.4.0
       CLAIMLOCK_TARGET: x86_64-unknown-linux-musl
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

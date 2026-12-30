@@ -13,6 +13,7 @@ use super::normalize_helpers::{
     is_java_initializer_block, is_java_member_container, is_java_private_member,
     strip_children_policy,
 };
+use super::py_signature::split_py_annotated_doc;
 use super::{
     AstVisitCharger, ExtractionBudget, ParsedSource, is_go_compiler_directive, is_js_ts_language,
     js_export_specifier_source,
@@ -314,7 +315,12 @@ fn extract_node_signature(node: Node<'_>, source: &str, spec: LanguageSpec) -> S
         &mut visits,
     )
     .expect("unbudgeted signature walk cannot exceed visit budget");
-    render_node_without_ranges(node, source, &mut skip_ranges)
+    let rendered = render_node_without_ranges(node, source, &mut skip_ranges);
+    if spec.id == LanguageId::Go {
+        normalize_go_signature_alignment(&rendered)
+    } else {
+        rendered
+    }
 }
 
 fn extract_node_signature_budgeted(
@@ -333,9 +339,76 @@ fn extract_node_signature_budgeted(
         &mut skip_ranges,
         &mut visits,
     )?;
-    let rendered = render_node_without_ranges(node, parsed.source(), &mut skip_ranges);
+    let mut rendered = render_node_without_ranges(node, parsed.source(), &mut skip_ranges);
+    if parsed.lang_id() == LanguageId::Go {
+        rendered = normalize_go_signature_alignment(&rendered);
+    }
     budget.charge_bytes(rendered.len(), target_label)?;
     Ok(rendered)
+}
+
+/// Collapses `gofmt` column-alignment whitespace runs inside Go `(signature)` snapshots
+/// outside leading indentation and string/raw-string/rune literals so adding a longer struct
+/// field never produces noisy diffs on unchanged neighbor fields.
+fn normalize_go_signature_alignment(rendered: &str) -> String {
+    let mut out = String::with_capacity(rendered.len());
+    let mut in_raw = false;
+    for (line_idx, line) in rendered.split('\n').enumerate() {
+        if line_idx > 0 {
+            out.push('\n');
+        }
+        let mut chars = line.chars().peekable();
+        if !in_raw {
+            while let Some(&ch) = chars.peek() {
+                if ch == ' ' || ch == '\t' {
+                    out.push(ch);
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+        }
+        let mut quote: Option<char> = None;
+        let mut prev_ws = false;
+        while let Some(ch) = chars.next() {
+            if in_raw {
+                out.push(ch);
+                if ch == '`' {
+                    in_raw = false;
+                }
+                continue;
+            }
+            if let Some(q) = quote {
+                out.push(ch);
+                if ch == '\\'
+                    && let Some(esc) = chars.next()
+                {
+                    out.push(esc);
+                } else if ch == q {
+                    quote = None;
+                }
+                continue;
+            }
+            if ch == '`' {
+                prev_ws = false;
+                in_raw = true;
+                out.push(ch);
+            } else if ch == '"' || ch == '\'' {
+                prev_ws = false;
+                quote = Some(ch);
+                out.push(ch);
+            } else if ch == ' ' || ch == '\t' {
+                if !prev_ws {
+                    out.push(' ');
+                    prev_ws = true;
+                }
+            } else {
+                prev_ws = false;
+                out.push(ch);
+            }
+        }
+    }
+    out
 }
 
 fn is_token_glue_char(ch: char) -> bool {
@@ -454,6 +527,23 @@ fn collect_signature_skip_ranges(
             continue;
         }
         if depth >= MAX_AST_DEPTH {
+            continue;
+        }
+
+        if spec.id == LanguageId::Python
+            && let Some(split) = split_py_annotated_doc(node, src, spec.comment_kinds)
+        {
+            if split.kept_meta.is_empty() {
+                ranges.push((node.start_byte(), split.base_type_inner.start_byte()));
+                ranges.push((split.base_type_inner.end_byte(), node.end_byte()));
+                stack.push((split.base_type_inner, depth + 1, false));
+            } else {
+                ranges.extend(split.doc_meta_ranges);
+                stack.push((split.base_type_raw, depth + 1, false));
+                for meta in split.kept_meta {
+                    stack.push((meta, depth + 1, false));
+                }
+            }
             continue;
         }
 

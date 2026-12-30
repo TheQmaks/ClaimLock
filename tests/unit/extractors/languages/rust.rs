@@ -510,3 +510,104 @@ fn test_rust_indexes_union_items_at_top_level_and_in_mods() {
     assert!(index.contains_key("MyUnion"));
     assert!(index.contains_key("inner.NestedUnion"));
 }
+
+#[test]
+fn test_rust_trait_impl_fallback_and_double_colon_selectors() {
+    use crate::extractors::ExtractorRegistry;
+    use crate::models::SliceKind;
+    use std::fs;
+    use tempfile::TempDir;
+
+    // Arrange
+    let dir = TempDir::new().unwrap();
+    let src = concat!(
+        "pub struct ImplName;\n",
+        "impl ImplName { pub const DEFAULT: &str = \"cpython\"; }\n",
+        "impl std::str::FromStr for ImplName {\n",
+        "    type Err = ();\n",
+        "    fn from_str(s: &str) -> Result<Self, ()> { Ok(ImplName) }\n",
+        "}\n",
+        "pub mod nested { pub struct S; impl Default for S { fn default() -> Self { S } } }\n",
+    );
+    fs::write(dir.path().join("impl.rs"), src).unwrap();
+    let mut reg = ExtractorRegistry::new();
+    let ex = |r: &mut ExtractorRegistry, sel: &str, sl: SliceKind| {
+        r.extract(dir.path(), "impl.rs", Some(sel), sl).unwrap()
+    };
+
+    // Act
+    let by_dot = ex(&mut reg, "ImplName.from_str", SliceKind::Body);
+    let by_colons = ex(&mut reg, "ImplName::from_str", SliceKind::Body);
+    let by_trait_colons = ex(&mut reg, "ImplName::FromStr::from_str", SliceKind::Body);
+    let by_trait_dot = ex(&mut reg, "ImplName::FromStr.from_str", SliceKind::Body);
+    let assoc_const = ex(&mut reg, "ImplName::DEFAULT", SliceKind::Value);
+    let nested_trait = ex(&mut reg, "nested::S::default", SliceKind::Signature);
+    let nested_mixed = ex(&mut reg, "nested::S::Default.default", SliceKind::Signature);
+
+    // Assert
+    assert_eq!(by_dot.sig, by_trait_dot.sig);
+    assert_eq!(by_colons.sig, by_trait_dot.sig);
+    assert_eq!(by_trait_colons.sig, by_trait_dot.sig);
+    assert_eq!(assoc_const.snapshot.as_deref(), Some("\"cpython\""));
+    assert_eq!(nested_trait.sig, nested_mixed.sig);
+    assert!(
+        nested_trait
+            .snapshot
+            .as_deref()
+            .unwrap()
+            .contains("fn default()")
+    );
+}
+
+#[test]
+fn test_rust_trait_impl_multi_trait_ambiguity_hint_and_exists() {
+    use crate::errors::ClaimLockError;
+    use crate::extractors::ExtractorRegistry;
+    use crate::models::{IssueKind, SliceKind};
+    use std::fs;
+    use tempfile::TempDir;
+
+    // Arrange
+    let dir = TempDir::new().unwrap();
+    let src = concat!(
+        "pub struct ImplName;\n",
+        "pub trait Alpha { fn run(&self) -> u32; }\n",
+        "pub trait Beta { fn run(&self) -> u32; }\n",
+        "impl Alpha for ImplName { fn run(&self) -> u32 { 1 } }\n",
+        "impl Beta for ImplName { fn run(&self) -> u32 { 2 } }\n",
+    );
+    fs::write(dir.path().join("multi.rs"), src).unwrap();
+    let mut reg = ExtractorRegistry::new();
+
+    // Act
+    let ambig_run = reg
+        .extract(
+            dir.path(),
+            "multi.rs",
+            Some("ImplName.run"),
+            SliceKind::Body,
+        )
+        .unwrap_err();
+    let exists_run = reg
+        .extract(
+            dir.path(),
+            "multi.rs",
+            Some("ImplName.run"),
+            SliceKind::Exists,
+        )
+        .unwrap();
+
+    // Assert
+    assert_eq!(exists_run.canonical, "exists");
+    match ambig_run {
+        ClaimLockError::TargetResolution {
+            kind: IssueKind::AmbiguousTarget,
+            detail,
+            ..
+        } => {
+            assert!(detail.contains("ImplName::Alpha.run"), "got: {detail}");
+            assert!(detail.contains("ImplName::Beta.run"), "got: {detail}");
+        }
+        other => panic!("expected AmbiguousTarget with trait hints, got {other:?}"),
+    }
+}

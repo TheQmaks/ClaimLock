@@ -186,7 +186,7 @@ pub(crate) struct CachedSymbolMatch {
 }
 
 impl CachedSymbolMatch {
-    pub(super) fn new(node: Node<'_>, value_node: Option<Node<'_>>) -> Self {
+    pub(crate) fn new(node: Node<'_>, value_node: Option<Node<'_>>) -> Self {
         Self::with_cached_prefixes(node, empty_locators(), empty_locators(), value_node)
     }
 
@@ -401,6 +401,42 @@ impl CachedSymbolIndex {
 
     pub(crate) fn iter_matches(&self) -> impl Iterator<Item = &CachedSymbolMatch> {
         self.nodes.iter().flat_map(|node| node.matches.iter())
+    }
+
+    /// Searches a module scope for Rust trait implementation scopes (`{type_name}::{Trait}`)
+    /// defining `member`, returning `(full_selector, matches)` in deterministic sorted order.
+    pub(crate) fn find_rust_trait_impl_matches(
+        &self,
+        mod_segments: &[&str],
+        type_name: &str,
+        member: &str,
+    ) -> Vec<(String, &[CachedSymbolMatch])> {
+        let mut scope = SymbolScopeId::ROOT;
+        for &seg in mod_segments {
+            let Some(&next) = self.nodes[scope.0].children.get(seg) else {
+                return Vec::new();
+            };
+            scope = next;
+        }
+        let prefix = format!("{type_name}::");
+        let mod_prefix = if mod_segments.is_empty() {
+            String::new()
+        } else {
+            format!("{}.", mod_segments.join("."))
+        };
+        let mut hits = Vec::new();
+        for (key, &trait_scope) in self.nodes[scope.0].children.range(prefix.clone()..) {
+            if !key.starts_with(&prefix) {
+                break;
+            }
+            if let Some(&member_scope) = self.nodes[trait_scope.0].children.get(member) {
+                let matches = &self.nodes[member_scope.0].matches;
+                if !matches.is_empty() {
+                    hits.push((format!("{mod_prefix}{key}.{member}"), matches.as_slice()));
+                }
+            }
+        }
+        hits
     }
 
     fn enter_single(&mut self, scope: SymbolScopeId, segment: &str) -> SymbolScopeId {

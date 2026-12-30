@@ -16,6 +16,7 @@ use crate::extractors::languages::{
     LanguageId, language_for_path, normalize_java_overload_selector_qualified,
 };
 use crate::extractors::markdown_text::parse_markdown_selector;
+use crate::extractors::treesitter::{DepFilterStrip, strip_dep_filter_base};
 use crate::models::format_target;
 
 use super::CheckOptions;
@@ -70,11 +71,50 @@ pub(super) fn target_parts_match_query(
         return true;
     }
 
+    let b_sel = if matches!(strip_dep_filter_base(q_sel), DepFilterStrip::None)
+        && let DepFilterStrip::Symbol(base) = strip_dep_filter_base(b_sel)
+    {
+        if base == q_sel || selector_encompasses(base, q_sel) || selector_encompasses(q_sel, base) {
+            return true;
+        }
+        base
+    } else {
+        b_sel
+    };
+
     if language_for_path(b_path) == Some(LanguageId::Java) {
         return java_overload_selectors_match(b_sel, q_sel);
     }
 
+    if language_for_path(b_path) == Some(LanguageId::Rust) {
+        return rust_selectors_match(b_sel, q_sel);
+    }
+
     false
+}
+
+fn rust_selectors_match(b_sel: &str, q_sel: &str) -> bool {
+    let b_dot = b_sel.replace("::", ".");
+    let q_dot = q_sel.replace("::", ".");
+    if b_dot == q_dot
+        || selector_encompasses(&b_dot, &q_dot)
+        || selector_encompasses(&q_dot, &b_dot)
+    {
+        return true;
+    }
+    let strip_trait = |sel: &str| -> Option<String> {
+        if let Some((left, member)) = sel.rsplit_once('.') {
+            let (ty, _) = left.rsplit_once("::")?;
+            return Some(format!("{}.{member}", ty.replace("::", ".")));
+        }
+        let (left, member) = sel.rsplit_once("::")?;
+        let (ty, trait_seg) = left.rsplit_once("::")?;
+        trait_seg
+            .starts_with(|c: char| c.is_ascii_uppercase())
+            .then(|| format!("{}.{member}", ty.replace("::", ".")))
+    };
+    strip_trait(b_sel).as_deref() == Some(q_dot.as_str())
+        || strip_trait(q_sel).as_deref() == Some(b_dot.as_str())
 }
 
 fn java_overload_selectors_match(b_sel: &str, q_sel: &str) -> bool {

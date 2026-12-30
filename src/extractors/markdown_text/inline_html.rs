@@ -1,4 +1,8 @@
+use std::collections::HashMap;
+
 use memchr::{memchr, memmem, memrchr};
+
+use super::{compute_last_backtick_run_positions, count_backtick_run, is_backslash_escaped};
 
 /// Precomputed reverse needle positions on a single line so inline HTML tag matching stays
 /// strictly O(N) even on adversarial inputs with thousands of unclosed `<tag attr="...` sequences.
@@ -287,6 +291,90 @@ pub(super) fn is_type6_html_block_open(trimmed: &str) -> bool {
         *slot = b.to_ascii_lowercase();
     }
     TYPE6_HTML_TAGS.binary_search(&&lower[..name_len]).is_ok()
+}
+
+/// Strips closed inline MDX JSX comments (`{/* ... */}`) from a single line (e.g. an ATX heading)
+/// in strict O(N) time, honoring inline backtick code spans and backslash escapes.
+pub(super) fn strip_inline_mdx_comments(input: &str) -> String {
+    if !input.contains("{/*") {
+        return input.to_owned();
+    }
+    let bytes = input.as_bytes();
+    let Some(last_close_star) = find_last_mdx_close_star(input) else {
+        return input.to_owned();
+    };
+    let mut out = String::with_capacity(input.len());
+    let mut pos = 0usize;
+    let mut code_ticks = 0usize;
+    let mut last_ticks: Option<HashMap<usize, usize>> = None;
+    while pos < bytes.len() {
+        if code_ticks == 0 && pos + 3 > last_close_star {
+            out.push_str(&input[pos..]);
+            break;
+        }
+        if bytes[pos] == b'`' {
+            if code_ticks == 0 && is_backslash_escaped(bytes, pos) {
+                out.push('`');
+                pos += 1;
+                continue;
+            }
+            let run = count_backtick_run(bytes, pos);
+            out.push_str(&input[pos..pos + run]);
+            let next = pos + run;
+            if code_ticks == 0 {
+                let map =
+                    last_ticks.get_or_insert_with(|| compute_last_backtick_run_positions(bytes));
+                if map.get(&run).is_some_and(|&last| last >= next) {
+                    code_ticks = run;
+                }
+            } else if run == code_ticks {
+                code_ticks = 0;
+            }
+            pos = next;
+            continue;
+        }
+        if code_ticks == 0 && bytes[pos..].starts_with(b"{/*") && !is_backslash_escaped(bytes, pos)
+        {
+            let mut search = pos + 3;
+            let mut closed_end = None;
+            while search <= last_close_star
+                && let Some(rel) = input[search..].find("*/")
+            {
+                let star = search + rel;
+                let mut after = star + 2;
+                while after < bytes.len() && matches!(bytes[after], b' ' | b'\t') {
+                    after += 1;
+                }
+                if bytes.get(after) == Some(&b'}') {
+                    closed_end = Some(after + 1);
+                    break;
+                }
+                search = star + 2;
+            }
+            if let Some(end) = closed_end {
+                pos = end;
+                continue;
+            }
+        }
+        let ch_len = input[pos..].chars().next().map_or(1, char::len_utf8);
+        out.push_str(&input[pos..pos + ch_len]);
+        pos += ch_len;
+    }
+    out
+}
+
+fn find_last_mdx_close_star(input: &str) -> Option<usize> {
+    let bytes = input.as_bytes();
+    for (star, _) in input.rmatch_indices("*/") {
+        let mut after = star + 2;
+        while after < bytes.len() && matches!(bytes[after], b' ' | b'\t') {
+            after += 1;
+        }
+        if bytes.get(after) == Some(&b'}') {
+            return Some(star);
+        }
+    }
+    None
 }
 
 #[cfg(test)]

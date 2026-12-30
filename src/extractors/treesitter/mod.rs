@@ -1,5 +1,6 @@
 mod cache;
 mod callees;
+mod dep_filter;
 mod dep_positions;
 mod deps;
 mod deps_budget;
@@ -26,6 +27,7 @@ mod normalize;
 mod normalize_delim;
 mod normalize_helpers;
 mod py_cond_emit;
+mod py_signature;
 mod rust_attrs;
 mod rust_items;
 mod rust_local_shadows;
@@ -43,20 +45,25 @@ use tree_sitter::Node;
 
 use crate::errors::{ClaimLockError, MAX_AMBIGUOUS_LINE_SAMPLES, format_ambiguous_lines};
 use crate::extractors::languages::{
-    CachedSymbolMatch, LanguageId, SymbolMatch, collect_rust_fn_body_imports,
-    is_go_compiler_directive, locators_have_error, node_text, normalize_java_overload_selector,
-    normalize_java_overload_selector_qualified,
+    CachedSymbolMatch, LanguageId, RustFallbackMatches, SymbolMatch, collect_rust_fn_body_imports,
+    is_go_compiler_directive, locators_have_error, lookup_rust_fallback_matches,
+    normalize_java_overload_selector, normalize_java_overload_selector_qualified,
 };
 use crate::extractors::{make_evidence, make_evidence_self};
 use crate::models::{CompactEvidence, EvidenceResult, IssueKind, SliceKind};
 
 pub(crate) use self::cache::ParsedSource;
 use self::cache::{AstVisitCharger, ExtractionBudget, SubtreeNormKey, TreeMemoKey};
+pub(crate) use self::dep_filter::{DepFilterStrip, strip_dep_filter_base};
+use self::dep_filter::{
+    extract_filtered_deps, extract_filtered_deps_compact, split_dep_filter_selector,
+};
 use self::deps::extract_symbol_deps;
 use self::java_overloads::{JavaOverloadMatcher, split_java_overload_params};
 use self::normalize::{
     normalize_cst_budgeted, normalize_symbol_cst_cached, normalize_value_cst_cached,
 };
+use self::py_signature::resolve_python_param_candidates;
 use self::snapshot::{
     extract_comment_stripped_text_budgeted, extract_readable_body_cached,
     extract_readable_signature_cached,
@@ -70,7 +77,13 @@ pub(crate) fn extract_from_tree_cached(
 ) -> Result<EvidenceResult, ClaimLockError> {
     match selector {
         None => extract_whole_file(parsed, slice_kind, target_label),
-        Some(sel) => extract_symbol(parsed, sel, slice_kind, target_label),
+        Some(sel) => {
+            let (base_sel, dep_filter) = split_dep_filter_selector(sel, target_label)?;
+            if let Some(filter) = dep_filter {
+                return extract_filtered_deps(parsed, base_sel, &filter, slice_kind, target_label);
+            }
+            extract_symbol(parsed, sel, slice_kind, target_label)
+        }
     }
 }
 
@@ -96,6 +109,16 @@ pub(crate) fn extract_compact_from_tree_cached(
             Ok(compact)
         }
         Some(sel) => {
+            let (base_sel, dep_filter) = split_dep_filter_selector(sel, target_label)?;
+            if let Some(filter) = dep_filter {
+                return extract_filtered_deps_compact(
+                    parsed,
+                    base_sel,
+                    &filter,
+                    slice_kind,
+                    target_label,
+                );
+            }
             let sym = match resolve_symbol_matches(parsed, sel, slice_kind, target_label)? {
                 SymbolLookup::Exists => {
                     return Ok(CompactEvidence::from(make_evidence(
@@ -126,7 +149,7 @@ pub(crate) fn extract_compact_from_tree_cached(
     }
 }
 
-fn extract_whole_file(
+pub(super) fn extract_whole_file(
     parsed: &ParsedSource,
     slice_kind: SliceKind,
     target_label: &str,
@@ -200,7 +223,7 @@ fn extract_whole_file(
     }
 }
 
-enum SymbolLookup<'tree> {
+pub(super) enum SymbolLookup<'tree> {
     Unique(Box<SymbolMatch<'tree>>),
     Exists,
 }
@@ -240,11 +263,26 @@ fn insert_smallest_line(samples: &mut Vec<usize>, line: usize, cap: usize) {
     }
 }
 
+enum SymbolCandidates<'tree> {
+    Borrowed(&'tree [CachedSymbolMatch]),
+    Owned(Vec<CachedSymbolMatch>),
+}
+
+impl SymbolCandidates<'_> {
+    fn as_slice(&self) -> &[CachedSymbolMatch] {
+        match self {
+            Self::Borrowed(s) => s,
+            Self::Owned(v) => v.as_slice(),
+        }
+    }
+}
+
 fn lookup_symbol_candidates<'tree>(
     parsed: &'tree ParsedSource,
     selector: &str,
+    slice_kind: SliceKind,
     target_label: &str,
-) -> Result<(&'tree [CachedSymbolMatch], Option<String>), ClaimLockError> {
+) -> Result<(SymbolCandidates<'tree>, Option<String>), ClaimLockError> {
     let index = parsed.symbol_index();
     let mut java_qualified_filter: Option<String> = None;
     let cached_matches = if parsed.lang_id() == LanguageId::Java && selector.contains('(') {
@@ -273,18 +311,42 @@ fn lookup_symbol_candidates<'tree>(
     } else {
         index.get(selector)
     };
-    let Some(cached_matches) = cached_matches else {
-        let detail = if parsed.root_node().has_error() {
-            format!("symbol '{selector}' not found (target file contains syntax errors)")
-        } else {
-            format!("symbol '{selector}' not found")
+    if let Some(matches) = cached_matches {
+        return Ok((SymbolCandidates::Borrowed(matches), java_qualified_filter));
+    }
+    if parsed.lang_id() == LanguageId::Rust
+        && let Some(rust_matches) =
+            lookup_rust_fallback_matches(index, selector, slice_kind, target_label)?
+    {
+        let candidates = match rust_matches {
+            RustFallbackMatches::Borrowed(borrowed) => SymbolCandidates::Borrowed(borrowed),
+            RustFallbackMatches::Owned(owned) => SymbolCandidates::Owned(owned),
         };
-        return Err(ClaimLockError::broken_target(target_label, detail));
+        return Ok((candidates, None));
+    }
+    if parsed.lang_id() == LanguageId::Python
+        && let Some((parent_sel, param_name)) = selector.rsplit_once('.')
+        && let Some(parent_matches) = index.get(parent_sel)
+    {
+        let param_matches = resolve_python_param_candidates(
+            parent_matches,
+            parsed.root_node(),
+            parsed.source_bytes(),
+            param_name,
+        );
+        if !param_matches.is_empty() {
+            return Ok((SymbolCandidates::Owned(param_matches), None));
+        }
+    }
+    let detail = if parsed.root_node().has_error() {
+        format!("symbol '{selector}' not found (target file contains syntax errors)")
+    } else {
+        format!("symbol '{selector}' not found")
     };
-    Ok((cached_matches, java_qualified_filter))
+    Err(ClaimLockError::broken_target(target_label, detail))
 }
 
-fn resolve_symbol_matches<'tree>(
+pub(super) fn resolve_symbol_matches<'tree>(
     parsed: &'tree ParsedSource,
     selector: &str,
     slice_kind: SliceKind,
@@ -292,14 +354,14 @@ fn resolve_symbol_matches<'tree>(
 ) -> Result<SymbolLookup<'tree>, ClaimLockError> {
     let root = parsed.root_node();
     let (cached_matches, java_qualified_filter) =
-        lookup_symbol_candidates(parsed, selector, target_label)?;
+        lookup_symbol_candidates(parsed, selector, slice_kind, target_label)?;
 
     let mut first_match: Option<(&CachedSymbolMatch, Node<'tree>)> = None;
     let mut match_count = 0usize;
     let mut sample_lines: Vec<usize> = Vec::new();
     let mut overload_matcher =
         JavaOverloadMatcher::new(parsed, java_qualified_filter.as_deref(), target_label)?;
-    for m in cached_matches {
+    for m in cached_matches.as_slice() {
         overload_matcher.charge(1, target_label)?;
         let Some(primary) = m.resolve_primary(root) else {
             continue;
@@ -368,7 +430,7 @@ fn resolve_symbol_matches<'tree>(
     Ok(SymbolLookup::Unique(Box::new(sym)))
 }
 
-fn extract_symbol(
+pub(super) fn extract_symbol(
     parsed: &ParsedSource,
     selector: &str,
     slice_kind: SliceKind,
@@ -381,7 +443,7 @@ fn extract_symbol(
     extract_resolved_symbol(parsed, &sym, selector, slice_kind, target_label)
 }
 
-fn extract_resolved_symbol(
+pub(super) fn extract_resolved_symbol(
     parsed: &ParsedSource,
     sym: &SymbolMatch<'_>,
     selector: &str,
@@ -467,7 +529,6 @@ fn extract_symbol_value(
     target_label: &str,
     budget: &mut ExtractionBudget,
 ) -> Result<EvidenceResult, ClaimLockError> {
-    let src = parsed.source_bytes();
     let Some(val_node) = sym.value_node else {
         if is_js_ts_language(parsed.lang_id())
             && let Some(offset) = sym.ts_enum_offset
@@ -475,8 +536,12 @@ fn extract_symbol_value(
             if let Some(base_node) = sym.ts_enum_base_node {
                 let base_canon =
                     normalize_value_cst_cached(parsed, base_node, None, target_label, budget)?;
-                let raw_base = node_text(base_node, src).trim();
-                budget.charge_bytes(raw_base.len(), target_label)?;
+                let raw_base = extract_comment_stripped_text_budgeted(
+                    parsed,
+                    base_node,
+                    target_label,
+                    budget,
+                )?;
                 return Ok(make_evidence(
                     format!("{base_canon} (enum_offset +{offset})"),
                     Some(format!("{raw_base} + {offset}")),
@@ -503,12 +568,12 @@ fn extract_symbol_value(
     };
     let canonical =
         normalize_value_cst_cached(parsed, val_node, sym.go_iota_index, target_label, budget)?;
-    let raw_snapshot = node_text(val_node, src).trim();
-    budget.charge_bytes(raw_snapshot.len(), target_label)?;
+    let raw_snapshot =
+        extract_comment_stripped_text_budgeted(parsed, val_node, target_label, budget)?;
     let snapshot = match sym.go_iota_index {
         Some(idx) if raw_snapshot == "iota" => format!("iota /* = {idx} */"),
         Some(idx) => format!("{raw_snapshot} /* iota = {idx} */"),
-        None => raw_snapshot.to_owned(),
+        None => raw_snapshot,
     };
     Ok(make_evidence(canonical, Some(snapshot)))
 }

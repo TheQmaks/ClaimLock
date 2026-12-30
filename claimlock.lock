@@ -32,8 +32,8 @@ snapshot = "false"
 source = "README.md"
 target = "Cargo.toml#package.version"
 slice = "value"
-sig = "sha256:a09e2d94133d00d7d72ce4dcb988afb0"
-snapshot = '"0.3.0"'
+sig = "sha256:bb8276153b22282d736d9a35014a1156"
+snapshot = '"0.4.0"'
 
 [[bindings]]
 source = "README.md"

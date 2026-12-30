@@ -15,7 +15,7 @@ pub(crate) use self::headings::MarkdownCachedFile;
 #[cfg(test)]
 use self::headings::{collect_markdown_headings, extract_from_markdown};
 pub(crate) use self::html_scan::HtmlLexState;
-use self::inline_html::{InlineHtmlLineIndex, try_skip_inline_html_tag};
+use self::inline_html::{InlineHtmlLineIndex, strip_inline_mdx_comments, try_skip_inline_html_tag};
 pub(crate) use self::line_cursor::{parse_atx_heading, parse_markdown_list_marker_col};
 pub(crate) use self::lists::{MarkdownLineMask, scan_markdown_line_mask};
 use self::para_inline::compute_single_line_suppressed_spans;
@@ -97,6 +97,7 @@ pub(crate) fn github_slug(heading: &str) -> String {
         |outside| no_comments.push_str(outside),
         |_| {},
     );
+    let no_comments = strip_inline_mdx_comments(&no_comments);
     let cleaned = strip_markdown_links(no_comments.trim().trim_end_matches('#').trim());
     let mut slug = String::new();
     for ch in cleaned.chars() {
@@ -197,11 +198,11 @@ fn strip_markdown_links(input: &str) -> String {
     out
 }
 
-fn count_backtick_run(bytes: &[u8], start: usize) -> usize {
+pub(super) fn count_backtick_run(bytes: &[u8], start: usize) -> usize {
     bytes[start..].iter().take_while(|&&b| b == b'`').count()
 }
 
-fn is_backslash_escaped(bytes: &[u8], idx: usize) -> bool {
+pub(super) fn is_backslash_escaped(bytes: &[u8], idx: usize) -> bool {
     let mut backslashes = 0usize;
     let mut cur = idx;
     while cur > 0 && bytes[cur - 1] == b'\\' {
@@ -211,7 +212,7 @@ fn is_backslash_escaped(bytes: &[u8], idx: usize) -> bool {
     backslashes % 2 == 1
 }
 
-fn compute_last_backtick_run_positions(bytes: &[u8]) -> HashMap<usize, usize> {
+pub(super) fn compute_last_backtick_run_positions(bytes: &[u8]) -> HashMap<usize, usize> {
     let mut last_pos = HashMap::new();
     let mut i = 0usize;
     while let Some(rel) = memchr::memchr(b'`', &bytes[i..]) {

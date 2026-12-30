@@ -80,6 +80,7 @@ pub(crate) use python_imports::{
     extract_python_imports_checked, extract_python_root_wildcards, extract_python_single_import,
 };
 pub(crate) use python_scope::extract_python_scope_bindings;
+pub(crate) use rust::{RustFallbackMatches, lookup_rust_fallback_matches};
 pub(crate) use rust_imports::{
     collect_rust_fn_body_imports, extract_rust_scope_imports, strip_rust_raw_ident,
 };

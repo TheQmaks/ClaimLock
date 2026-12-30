@@ -22,6 +22,7 @@ Read every returned `claim_text` before editing so you know which architectural 
 Place a consumer-side anchor right next to the claim (never modify the target source file):
 
 - Markdown / HTML / XML: `<!-- claimlock: path/to/file.py#symbol (slice) -->`
+- MDX (`.mdx`): `{/* claimlock: path/to/file.py#symbol (slice) */}`
 - Python / YAML / TOML / Shell / Dockerfile / `.env`: `# claimlock: path/to/file.py#symbol (slice)`
 - JS / TS / Go / Rust / Java / Protobuf: `// claimlock: path/to/file.py#symbol (slice)`
 - SQL / Lua: `-- claimlock: path/to/file.sql (slice)`
@@ -37,6 +38,9 @@ Pick the **smallest slice** that proves the claim (minimizes false positives):
 | `body` | Exact normalized implementation, config subtree, or Markdown section (default otherwise). |
 
 Selector tips:
+- **Targeted dependency checks:** Prefer `[dep="pkg"]` / `[dep~="regex"]` (`file.rs#[dep="pubgrub"] (exists)`, `file.py#[dep="starlette.responses"] (deps)`, `file.rs#run[dep="dotenvy"] (exists)`) over whole-file `(deps)` when asserting a specific dependency so unrelated import churn never triggers false positives.
+- **Python parameter defaults:** Bind individual parameters via `#func.param` / `#Class.method.param` (`app.py#FastAPI.__init__.docs_url (value)`) instead of locking a huge multi-parameter `(signature)`.
+- **Rust `::` & trait impls:** Use `.` or `::` (`EnvVars::API_URL`, `ImplName::FromStr::from_str`), or bare `#Type.method` / `#Type::method` when only one trait impl defines the method.
 - **YAML / TOML / JSON / XML lists & dotted keys:** Prefer stable predicates (`steps[id="coverage-html"].with.path`, `steps[name="Set up Bun"].uses`, `dependency[artifactId="junit"].version`, `dependency-groups.dev[~="^prek\\b"]`) over positional `[0]` indices so inserting/reordering list items never causes false positives. XML/Maven dotted keys work both unquoted (`pom.xml#project.properties.maven.compiler.release`) and bracketed (`["maven.compiler.release"]`).
 - **JS/TS default exports:** Bind `export default ...` (including anonymous functions/classes, config calls like `defineConfig(...)`, and `export { ... as default }`) via `#default` (e.g., `frontend/vite.config.ts#default (body)`).
 - **Java overloads / field-method collisions:** Disambiguate with parameter types (`Gson.fromJson(Reader, Type)`, `Gson.excluder()`) or use `(exists)` on the bare name when only symbol presence matters.

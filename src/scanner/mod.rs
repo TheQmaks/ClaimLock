@@ -4,6 +4,7 @@ mod csharp_strings;
 mod directive;
 mod generic_strings;
 mod markdown;
+mod mdx;
 mod multiline_scan;
 mod php_strings;
 mod raw_strings;
@@ -41,7 +42,9 @@ use self::directive::{MAX_CLAIM_TEXT_BYTES, MAX_SELECTOR_BYTES};
 use self::directive::{
     make_dir_error, parse_directive_body_with_root, strip_claimlock_prefix, truncate_claim_text,
 };
-use self::markdown::{is_html_path, is_xml_path, scan_html_or_xml, scan_markdown_or_html};
+use self::markdown::{
+    is_html_path, is_mdx_path, is_xml_path, scan_html_or_xml, scan_markdown_or_mdx,
+};
 
 const BINARY_SNIFF_BYTES: usize = 8192;
 const STREAM_PREFILTER_THRESHOLD: u64 = 64 * 1024;
@@ -253,7 +256,7 @@ fn scan_file_with_root(
     let text = normalize_newlines(raw_text);
 
     let raw_directives = if is_markdown_path(&norm_rel) {
-        scan_markdown_or_html(&text, true)
+        scan_markdown_or_mdx(&text, is_mdx_path(&norm_rel))
     } else if is_html_path(&norm_rel) {
         scan_html_or_xml(&text, is_xml_path(&norm_rel))
     } else if let Some(lang_id) = language_for_path(&norm_rel) {

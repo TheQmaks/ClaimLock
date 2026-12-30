@@ -7,6 +7,7 @@ use crate::extractors::markdown_text::{
     scan_inline_html_comments_on_line, scan_markdown_line_mask,
 };
 
+use super::mdx::PendingCommentBuffer;
 use super::{MAX_DIRECTIVES_PER_FILE, RawDirective, strip_claimlock_prefix, truncate_claim_text};
 
 enum MarkdownClaimSource {
@@ -14,7 +15,7 @@ enum MarkdownClaimSource {
     Standalone { group_start: usize },
 }
 
-struct MarkdownDirectiveLine {
+pub(super) struct MarkdownDirectiveLine {
     line_idx: usize,
     directives: Vec<String>,
     claim_source: MarkdownClaimSource,
@@ -31,9 +32,18 @@ pub(super) fn is_xml_path(rel_path: &str) -> bool {
     extension_lowercase(rel_path).as_deref() == Some("xml")
 }
 
+pub(super) fn is_mdx_path(rel_path: &str) -> bool {
+    extension_lowercase(rel_path).as_deref() == Some("mdx")
+}
+
+pub(super) fn scan_markdown_or_mdx(text: &str, is_mdx: bool) -> Vec<RawDirective> {
+    scan_markdown_impl(text, is_mdx)
+}
+
+#[cfg(test)]
 pub(super) fn scan_markdown_or_html(text: &str, is_markdown: bool) -> Vec<RawDirective> {
     if is_markdown {
-        scan_markdown_impl(text)
+        scan_markdown_impl(text, false)
     } else {
         scan_html_or_xml(text, false)
     }
@@ -57,13 +67,13 @@ pub(super) fn scan_html_or_xml(text: &str, is_xml: bool) -> Vec<RawDirective> {
     build_markdown_raw_directives(&ctx, directive_lines, max_collect)
 }
 
-fn scan_markdown_impl(text: &str) -> Vec<RawDirective> {
+fn scan_markdown_impl(text: &str, is_mdx: bool) -> Vec<RawDirective> {
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
     let lines: Vec<&str> = text.split('\n').collect();
     let masks = scan_markdown_line_mask(&lines);
     let max_collect = MAX_DIRECTIVES_PER_FILE + 1;
     let (standalone, directive_lines) =
-        collect_markdown_directive_lines(&lines, &masks, max_collect);
+        collect_markdown_directive_lines(&lines, &masks, is_mdx, max_collect);
 
     let ctx = MarkdownScanCtx {
         lines: &lines,
@@ -76,7 +86,7 @@ fn scan_markdown_impl(text: &str) -> Vec<RawDirective> {
     build_markdown_raw_directives(&ctx, directive_lines, max_collect)
 }
 
-struct DirectiveLineCollector {
+pub(super) struct DirectiveLineCollector {
     standalone: Vec<bool>,
     directive_lines: Vec<MarkdownDirectiveLine>,
     current_group_start: Option<usize>,
@@ -84,7 +94,7 @@ struct DirectiveLineCollector {
 }
 
 impl DirectiveLineCollector {
-    fn new(line_count: usize) -> Self {
+    pub(super) fn new(line_count: usize) -> Self {
         Self {
             standalone: vec![false; line_count],
             directive_lines: Vec::new(),
@@ -93,7 +103,19 @@ impl DirectiveLineCollector {
         }
     }
 
-    fn record_line(
+    pub(super) const fn total_found(&self) -> usize {
+        self.total_found
+    }
+
+    pub(super) const fn reset_group(&mut self) {
+        self.current_group_start = None;
+    }
+
+    pub(super) fn into_parts(self) -> (Vec<bool>, Vec<MarkdownDirectiveLine>) {
+        (self.standalone, self.directive_lines)
+    }
+
+    pub(super) fn record_line(
         &mut self,
         idx: usize,
         saw_comment: bool,
@@ -126,7 +148,7 @@ impl DirectiveLineCollector {
     }
 }
 
-fn scan_html_lex_line(
+pub(super) fn scan_html_lex_line(
     lex: &mut HtmlLexState,
     line: &str,
     remaining: usize,
@@ -179,82 +201,26 @@ fn collect_html_directive_lines(
     (acc.standalone, acc.directive_lines)
 }
 
-struct PendingInlineLine {
-    line_idx: usize,
-    directives: Vec<String>,
-    inline_outside: Option<String>,
-}
-
-#[derive(Default)]
-struct PendingInlineComment {
-    active: bool,
-    directive_count: usize,
-    lines: Vec<PendingInlineLine>,
-}
-
-impl PendingInlineComment {
-    fn clear(&mut self) {
-        self.active = false;
-        self.directive_count = 0;
-        self.lines.clear();
-    }
-
-    fn push_line(
-        &mut self,
-        line_idx: usize,
-        directive: Option<String>,
-        inline_outside: Option<String>,
-        max_collect: usize,
-    ) {
-        self.active = true;
-        if self.directive_count >= max_collect {
-            return;
-        }
-        let directives = if let Some(d) = directive {
-            self.directive_count += 1;
-            vec![d]
-        } else {
-            Vec::new()
-        };
-        self.lines.push(PendingInlineLine {
-            line_idx,
-            directives,
-            inline_outside,
-        });
-    }
-
-    fn commit(&mut self, acc: &mut DirectiveLineCollector) {
-        for entry in self.lines.drain(..) {
-            match entry.inline_outside {
-                Some(outside) => {
-                    acc.record_line(entry.line_idx, true, true, outside, entry.directives);
-                }
-                None => {
-                    acc.record_line(entry.line_idx, true, false, String::new(), entry.directives);
-                }
-            }
-        }
-        self.active = false;
-        self.directive_count = 0;
-    }
-}
-
-struct LineCommentScanOutcome {
-    saw_closed_comment: bool,
-    saw_non_ws_outside: bool,
-    outside: String,
-    closed_directives: Vec<String>,
-    pending_directive: Option<String>,
-    ended_in_comment: bool,
+pub(super) struct LineCommentScanOutcome {
+    pub(super) saw_closed_comment: bool,
+    pub(super) saw_non_ws_outside: bool,
+    pub(super) outside: String,
+    pub(super) closed_directives: Vec<String>,
+    pub(super) pending_directive: Option<String>,
+    pub(super) ended_in_comment: bool,
 }
 
 fn collect_markdown_directive_lines(
     lines: &[&str],
     masks: &MarkdownLineMask,
+    is_mdx: bool,
     max_collect: usize,
 ) -> (Vec<bool>, Vec<MarkdownDirectiveLine>) {
+    if is_mdx {
+        return super::mdx::collect_mdx_directive_lines(lines, masks, max_collect);
+    }
     let mut acc = DirectiveLineCollector::new(lines.len());
-    let mut pending = PendingInlineComment::default();
+    let mut pending = PendingCommentBuffer::default();
     let mut active_type6: Option<(usize, HtmlLexState)> = None;
     let mut prev_bq_depth = 0usize;
 
@@ -285,7 +251,11 @@ fn collect_markdown_directive_lines(
         if !in_comment_in || masks.code_or_frontmatter[idx] {
             pending.clear();
         }
-        if masks.code_or_frontmatter[idx] || (!in_comment_in && !line.contains("<!--")) {
+        if masks.code_or_frontmatter[idx] {
+            acc.current_group_start = None;
+            continue;
+        }
+        if !in_comment_in && !line.contains("<!--") {
             acc.current_group_start = None;
             continue;
         }
@@ -328,7 +298,7 @@ fn record_markdown_line_outcome(
     outcome: LineCommentScanOutcome,
     type2_open_out: bool,
     remaining: usize,
-    pending: &mut PendingInlineComment,
+    pending: &mut PendingCommentBuffer,
     acc: &mut DirectiveLineCollector,
 ) {
     if outcome.saw_closed_comment && pending.active {
@@ -383,17 +353,17 @@ fn record_markdown_line_outcome(
     }
 }
 
-struct LineCommentScanCtx<'a> {
-    line: &'a str,
-    line_idx: usize,
-    is_atx: bool,
-    respect_inline_code: bool,
-    remaining: usize,
-    pending_cap: usize,
-    in_html_comment: bool,
-    code_ticks: usize,
-    para_closing_runs: Option<&'a HashMap<usize, usize>>,
-    suppressed_spans: &'a [(usize, usize)],
+pub(super) struct LineCommentScanCtx<'a> {
+    pub(super) line: &'a str,
+    pub(super) line_idx: usize,
+    pub(super) is_atx: bool,
+    pub(super) respect_inline_code: bool,
+    pub(super) remaining: usize,
+    pub(super) pending_cap: usize,
+    pub(super) in_html_comment: bool,
+    pub(super) code_ticks: usize,
+    pub(super) para_closing_runs: Option<&'a HashMap<usize, usize>>,
+    pub(super) suppressed_spans: &'a [(usize, usize)],
 }
 
 fn scan_markdown_directive_line(ctx: &LineCommentScanCtx<'_>) -> LineCommentScanOutcome {
@@ -497,6 +467,7 @@ impl<'a> MarkdownScanCtx<'a> {
 
 struct StandaloneClaimIndex {
     next_content_line: Vec<usize>,
+    prev_content_line: Vec<Option<usize>>,
     group_end: Vec<usize>,
 }
 
@@ -504,7 +475,15 @@ impl StandaloneClaimIndex {
     fn build(ctx: &MarkdownScanCtx<'_>) -> Self {
         let line_count = ctx.lines.len();
         let mut next_content_line = vec![line_count; line_count + 1];
+        let mut prev_content_line = vec![None; line_count];
         let mut group_end = vec![0usize; line_count];
+        let mut prev_content = None;
+        for (i, slot) in prev_content_line.iter_mut().enumerate() {
+            *slot = prev_content;
+            if !ctx.skip_lines[i] && !ctx.standalone[i] && !ctx.is_blank(i) {
+                prev_content = Some(i);
+            }
+        }
         let mut next_content = line_count;
         for i in (0..line_count).rev() {
             if !ctx.skip_lines[i] && !ctx.standalone[i] && !ctx.is_blank(i) {
@@ -521,6 +500,7 @@ impl StandaloneClaimIndex {
         }
         Self {
             next_content_line,
+            prev_content_line,
             group_end,
         }
     }
@@ -534,6 +514,7 @@ fn build_markdown_raw_directives(
     let mut index: Option<StandaloneClaimIndex> = None;
     let mut out = Vec::new();
     let mut last_block_claim: Option<(usize, String)> = None;
+    let mut last_preceding_claim: Option<(usize, String)> = None;
     let mut last_following_claim: Option<(usize, String)> = None;
     for entry in directive_lines {
         let claim = match entry.claim_source {
@@ -544,8 +525,13 @@ fn build_markdown_raw_directives(
                 }
                 _ => {
                     let idx = index.get_or_insert_with(|| StandaloneClaimIndex::build(ctx));
-                    let computed =
-                        resolve_standalone_claim(ctx, idx, group_start, &mut last_following_claim);
+                    let computed = resolve_standalone_claim(
+                        ctx,
+                        idx,
+                        group_start,
+                        &mut last_preceding_claim,
+                        &mut last_following_claim,
+                    );
                     last_block_claim = Some((group_start, computed.clone()));
                     computed
                 }
@@ -569,16 +555,25 @@ fn resolve_standalone_claim(
     ctx: &MarkdownScanCtx<'_>,
     index: &StandaloneClaimIndex,
     g_start: usize,
+    last_preceding_claim: &mut Option<(usize, String)>,
     last_following_claim: &mut Option<(usize, String)>,
 ) -> String {
     if g_start > 0
         && index.next_content_line[g_start - 1] == g_start - 1
         && ctx.bq_depths[g_start - 1] == ctx.bq_depths[g_start]
     {
-        return truncate_claim_text(&collect_preceding_md_block(ctx, g_start - 1));
+        return cached_preceding_claim(ctx, g_start - 1, last_preceding_claim);
     }
 
     let content_start = index.next_content_line[index.group_end[g_start] + 1];
+    if content_start < ctx.lines.len()
+        && content_start > index.group_end[g_start] + 1
+        && ctx.is_atx(content_start)
+        && let Some(prev) = index.prev_content_line[g_start]
+        && ctx.bq_depths[prev] == ctx.bq_depths[g_start]
+    {
+        return cached_preceding_claim(ctx, prev, last_preceding_claim);
+    }
     if let Some((cached_start, cached_claim)) = last_following_claim
         && *cached_start == content_start
     {
@@ -589,13 +584,28 @@ fn resolve_standalone_claim(
     computed
 }
 
+fn cached_preceding_claim(
+    ctx: &MarkdownScanCtx<'_>,
+    end_idx: usize,
+    cache: &mut Option<(usize, String)>,
+) -> String {
+    if let Some((cached_end, cached_claim)) = cache
+        && *cached_end == end_idx
+    {
+        return cached_claim.clone();
+    }
+    let computed = truncate_claim_text(&collect_preceding_md_block(ctx, end_idx));
+    *cache = Some((end_idx, computed.clone()));
+    computed
+}
+
 fn collect_preceding_md_block(ctx: &MarkdownScanCtx<'_>, end_idx: usize) -> String {
     if ctx.is_atx(end_idx) {
         return ctx.lines[end_idx].trim().to_owned();
     }
     let base_depth = ctx.bq_depths[end_idx];
     let mut start = end_idx;
-    if ctx.is_list_item(start) {
+    if ctx.is_list_item(start) || is_markdown_table_row(ctx.line_content(start)) {
         return ctx.lines[start].trim().to_owned();
     }
     while start > 0 {
@@ -605,6 +615,7 @@ fn collect_preceding_md_block(ctx: &MarkdownScanCtx<'_>, end_idx: usize) -> Stri
             || ctx.bq_depths[prev] != base_depth
             || ctx.is_blank(prev)
             || ctx.is_atx(prev)
+            || is_markdown_table_row(ctx.line_content(prev))
         {
             break;
         }
@@ -647,6 +658,11 @@ fn collect_following_md_block_at(ctx: &MarkdownScanCtx<'_>, start: usize) -> Str
         .map(|l| l.trim())
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn is_markdown_table_row(line: &str) -> bool {
+    let trimmed = line.trim();
+    trimmed.starts_with('|') && trimmed[1..].contains('|')
 }
 
 #[cfg(test)]

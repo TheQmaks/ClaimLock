@@ -5,12 +5,14 @@ use tree_sitter::Node;
 
 #[cfg(test)]
 use super::rust_imports::collect_rust_fn_body_imports;
-use super::{
+#[cfg(test)]
+use super::{MAX_IMPORT_BYTES, MAX_IMPORT_EXPANSIONS};
+use crate::errors::{ClaimLockError, MAX_AMBIGUOUS_LINE_SAMPLES};
+use crate::extractors::languages::{
     CachedSymbolIndex, CachedSymbolMatch, MAX_AST_DEPTH, MAX_SYMBOL_NESTING_DEPTH, NodeLocator,
     SymbolScopeId, cache_nodes, empty_locators, node_text,
 };
-#[cfg(test)]
-use super::{MAX_IMPORT_BYTES, MAX_IMPORT_EXPANSIONS};
+use crate::models::{IssueKind, SliceKind};
 
 #[cfg(test)]
 const MAX_RUST_USE_EXPANSIONS: usize = MAX_IMPORT_EXPANSIONS;
@@ -234,6 +236,96 @@ fn extract_base_type_name<'a>(mut node: Node<'_>, src: &'a [u8]) -> Option<Cow<'
                 let compact = compact_rust_type_text(node, src);
                 return (!compact.is_empty()).then_some(compact);
             }
+        }
+    }
+}
+
+/// Borrowed or combined matches produced by Rust fallback selector resolution.
+pub(crate) enum RustFallbackMatches<'a> {
+    Borrowed(&'a [CachedSymbolMatch]),
+    Owned(Vec<CachedSymbolMatch>),
+}
+
+/// Resolves Rust fallback selectors when exact lookup misses: supports `::` path separators
+/// (`Type::method`, `mod::Type::method`, `Type::Trait::method`) and unambiguous trait-impl
+/// fallback (`Type.method` -> unique `Type::Trait.method`), returning a disambiguation hint on
+/// multi-trait ambiguity.
+pub(crate) fn lookup_rust_fallback_matches<'a>(
+    index: &'a CachedSymbolIndex,
+    selector: &str,
+    slice_kind: SliceKind,
+    target_label: &str,
+) -> Result<Option<RustFallbackMatches<'a>>, ClaimLockError> {
+    if selector.contains("::") {
+        let dot_norm = selector.replace("::", ".");
+        if let Some(matches) = index.get(&dot_norm) {
+            return Ok(Some(RustFallbackMatches::Borrowed(matches)));
+        }
+        if let Some((left, member)) = selector.rsplit_once('.')
+            && let Some((ty_prefix, trait_name)) = left.rsplit_once("::")
+            && !ty_prefix.is_empty()
+            && !trait_name.is_empty()
+            && !member.is_empty()
+        {
+            let mixed_sel = format!("{}::{trait_name}.{member}", ty_prefix.replace("::", "."));
+            if let Some(matches) = index.get(&mixed_sel) {
+                return Ok(Some(RustFallbackMatches::Borrowed(matches)));
+            }
+        }
+        let parts: Vec<&str> = selector.split("::").collect();
+        if parts.len() >= 3 && !parts.iter().any(|p| p.is_empty()) {
+            let n = parts.len();
+            let trait_sel = if n == 3 {
+                format!("{}::{}.{}", parts[0], parts[1], parts[2])
+            } else {
+                format!(
+                    "{}.{}::{}.{}",
+                    parts[..n - 3].join("."),
+                    parts[n - 3],
+                    parts[n - 2],
+                    parts[n - 1]
+                )
+            };
+            if let Some(matches) = index.get(&trait_sel) {
+                return Ok(Some(RustFallbackMatches::Borrowed(matches)));
+            }
+        }
+    }
+    let normalized = selector.replace("::", ".");
+    let segs: Vec<&str> = normalized.split('.').collect();
+    if segs.len() < 2 || segs.iter().any(|s| s.is_empty()) {
+        return Ok(None);
+    }
+    let n = segs.len();
+    let hits = index.find_rust_trait_impl_matches(&segs[..n - 2], segs[n - 2], segs[n - 1]);
+    match hits.as_slice() {
+        [] => Ok(None),
+        [(_, matches)] => Ok(Some(RustFallbackMatches::Borrowed(matches))),
+        many => {
+            if slice_kind == SliceKind::Exists {
+                let combined: Vec<CachedSymbolMatch> =
+                    many.iter().flat_map(|(_, m)| m.iter().cloned()).collect();
+                return Ok(Some(RustFallbackMatches::Owned(combined)));
+            }
+            let samples: Vec<String> = many
+                .iter()
+                .take(MAX_AMBIGUOUS_LINE_SAMPLES)
+                .map(|(name, _)| format!("'{name}'"))
+                .collect();
+            let suffix = if many.len() > MAX_AMBIGUOUS_LINE_SAMPLES {
+                format!(", +{} more", many.len() - MAX_AMBIGUOUS_LINE_SAMPLES)
+            } else {
+                String::new()
+            };
+            Err(ClaimLockError::target_resolution(
+                IssueKind::AmbiguousTarget,
+                target_label,
+                format!(
+                    "symbol '{selector}' matched {} trait implementations (use {}{suffix})",
+                    many.len(),
+                    samples.join(", ")
+                ),
+            ))
         }
     }
 }

@@ -1,9 +1,11 @@
+use std::collections::HashSet;
+
 use tree_sitter::Node;
 
 use crate::extractors::languages::{LanguageId, LanguageSpec, MAX_AST_DEPTH, node_text};
 
 use super::import_guard::skip_block_comment;
-use super::is_js_ts_language;
+use super::{is_go_compiler_directive, is_js_ts_language};
 
 #[derive(Debug, Clone)]
 pub(super) enum NormFragment {
@@ -494,7 +496,11 @@ pub(super) fn find_python_docstring_id(
     None
 }
 
-fn is_python_docstring_expr(mut expr: Node<'_>, src: &[u8], comment_kinds: &[&str]) -> bool {
+pub(super) fn is_python_docstring_expr(
+    mut expr: Node<'_>,
+    src: &[u8],
+    comment_kinds: &[&str],
+) -> bool {
     let mut unwrap_depth = 0;
     while expr.kind() == "parenthesized_expression" {
         if unwrap_depth >= MAX_AST_DEPTH {
@@ -636,6 +642,45 @@ pub(super) fn canonicalize_plain_string(raw: &str) -> Option<String> {
     }
     out.push('"');
     Some(out)
+}
+
+pub(super) fn is_jsx_attr_string(
+    node: Node<'_>,
+    lang_id: LanguageId,
+    parent_kind: Option<&str>,
+    depth: usize,
+) -> bool {
+    let in_jsx_attr = if depth > 0 {
+        parent_kind == Some("jsx_attribute")
+    } else {
+        node.parent().is_some_and(|p| p.kind() == "jsx_attribute")
+    };
+    is_js_ts_language(lang_id) && node.kind() == "string" && in_jsx_attr
+}
+
+pub(super) fn strip_outer_quotes(raw: &str) -> Option<&str> {
+    (raw.len() >= 2
+        && ((raw.starts_with('"') && raw.ends_with('"'))
+            || (raw.starts_with('\'') && raw.ends_with('\''))))
+    .then(|| &raw[1..raw.len() - 1])
+}
+
+pub(super) fn emit_go_comment_token(
+    node: Node<'_>,
+    lang_id: LanguageId,
+    src: &[u8],
+    go_cgo_comments: Option<&HashSet<usize>>,
+    out: &mut Vec<String>,
+) {
+    if lang_id != LanguageId::Go {
+        return;
+    }
+    let text = node_text(node, src);
+    if go_cgo_comments.is_some_and(|ids| ids.contains(&node.id())) {
+        out.push(format!("(go_cgo_preamble {:?})", text.trim()));
+    } else if is_go_compiler_directive(text) {
+        out.push(format!("(go_directive {:?})", text.trim()));
+    }
 }
 
 #[cfg(test)]

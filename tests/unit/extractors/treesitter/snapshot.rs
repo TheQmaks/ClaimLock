@@ -574,3 +574,81 @@ fn test_python_snapshots_preserve_non_docstring_fstrings_bytes_tstrings() {
         assert_eq!(fn_body.snapshot.as_deref(), Some(expected_fn.as_str()));
     }
 }
+
+#[test]
+fn test_value_snapshot_strips_comments_and_go_struct_signature_normalizes_gofmt_alignment() {
+    // Arrange
+    let dir = TempDir::new().unwrap();
+    let go_old = dir.path().join("metrics_old.go");
+    let go_new = dir.path().join("metrics_new.go");
+    let ts_type = dir.path().join("extra.ts");
+    fs::write(
+        &go_old,
+        concat!(
+            "package api\n",
+            "type Metrics struct {\n",
+            "\tTotalDuration   int64 `json:\"total_duration,  omitempty\"`\n",
+            "\tLoadDuration    int64 `json:\"load_duration,omitempty\"`\n",
+            "}\n",
+            "var Path = func() string {\n",
+            "\t// build paths for development\n",
+            "\treturn \"/lib\"\n",
+            "}()\n",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        &go_new,
+        concat!(
+            "package api\n",
+            "type Metrics struct {\n",
+            "\tTotalDuration         int64 `json:\"total_duration,  omitempty\"`\n",
+            "\tLoadDuration          int64 `json:\"load_duration,omitempty\"`\n",
+            "\tPromptEvalCachedCount *int  `json:\"prompt_eval_cached_count,omitempty\"`\n",
+            "}\n",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        &ts_type,
+        "export type Extra = {\n  /** JSDoc comment */\n  signal: AbortSignal;\n};\n",
+    )
+    .unwrap();
+
+    // Act
+    let m_old = extract_ok(
+        &go_old,
+        "metrics_old.go",
+        Some("Metrics"),
+        SliceKind::Signature,
+    );
+    let m_new = extract_ok(
+        &go_new,
+        "metrics_new.go",
+        Some("Metrics"),
+        SliceKind::Signature,
+    );
+    let path_val = extract_ok(&go_old, "metrics_old.go", Some("Path"), SliceKind::Value);
+    let ts_val = extract_ok(&ts_type, "extra.ts", Some("Extra"), SliceKind::Value);
+
+    // Assert: gofmt alignment produces identical unchanged lines while preserving spaces inside backtick tags
+    let old_lines: Vec<&str> = m_old.snapshot.as_deref().unwrap().lines().collect();
+    let new_lines: Vec<&str> = m_new.snapshot.as_deref().unwrap().lines().collect();
+    assert_eq!(old_lines[1], new_lines[1]);
+    assert_eq!(old_lines[2], new_lines[2]);
+    assert!(old_lines[1].contains("`json:\"total_duration,  omitempty\"`"));
+    assert!(
+        !path_val
+            .snapshot
+            .as_deref()
+            .unwrap()
+            .contains("build paths")
+    );
+    assert!(
+        !ts_val
+            .snapshot
+            .as_deref()
+            .unwrap()
+            .contains("JSDoc comment")
+    );
+}
