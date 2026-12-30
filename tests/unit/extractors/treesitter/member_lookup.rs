@@ -414,6 +414,9 @@ fn test_ts_wrapped_callables_and_overloaded_interface_method_params() {
         concat!(
             "export const retry = ((attempts = 3) => attempts) as (n?: number) => number;\n",
             "export const clamp = ((max = 10) => max) satisfies (n?: number) => number;\n",
+            "export const castFn = <((n?: number) => number)>((limit = 7) => limit);\n",
+            "export declare function fetchItem(url: string, retries?: number): void;\n",
+            "export declare function fetchItem(opts: { timeout: number }): void;\n",
             "export interface Client {\n",
             "  request(url: string, retries?: number): void;\n",
             "  request(opts: { timeout: number }): void;\n",
@@ -422,54 +425,40 @@ fn test_ts_wrapped_callables_and_overloaded_interface_method_params() {
     )
     .unwrap();
     let mut reg = ExtractorRegistry::new();
+    let mut ex = |sel: &str, sl: SliceKind| {
+        reg.extract(dir.path(), "wrapped.ts", Some(sel), sl)
+            .unwrap()
+    };
 
     // Act & Assert
     assert_eq!(
-        reg.extract(
-            dir.path(),
-            "wrapped.ts",
-            Some("retry.attempts"),
-            SliceKind::Value
-        )
-        .unwrap()
-        .snapshot
-        .as_deref(),
+        ex("retry.attempts", SliceKind::Value).snapshot.as_deref(),
         Some("3")
     );
     assert_eq!(
-        reg.extract(
-            dir.path(),
-            "wrapped.ts",
-            Some("clamp.max"),
-            SliceKind::Value
-        )
-        .unwrap()
-        .snapshot
-        .as_deref(),
+        ex("clamp.max", SliceKind::Value).snapshot.as_deref(),
         Some("10")
     );
-    let ov_retries = reg
-        .extract(
-            dir.path(),
-            "wrapped.ts",
-            Some("Client.request.retries"),
-            SliceKind::Signature,
-        )
-        .unwrap();
+    assert_eq!(
+        ex("castFn.limit", SliceKind::Value).snapshot.as_deref(),
+        Some("7")
+    );
     assert!(
-        ov_retries
+        ex("fetchItem.retries", SliceKind::Signature)
             .snapshot
             .as_deref()
             .unwrap()
             .contains("retries?: number")
     );
-    let ov_opts = reg
-        .extract(
-            dir.path(),
-            "wrapped.ts",
-            Some("Client.request.opts"),
-            SliceKind::Exists,
-        )
-        .unwrap();
-    assert_eq!(ov_opts.canonical, "exists");
+    assert!(
+        ex("Client.request.retries", SliceKind::Signature)
+            .snapshot
+            .as_deref()
+            .unwrap()
+            .contains("retries?: number")
+    );
+    assert_eq!(
+        ex("Client.request.opts", SliceKind::Exists).canonical,
+        "exists"
+    );
 }

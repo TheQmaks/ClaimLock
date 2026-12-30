@@ -183,11 +183,37 @@ fn test_find_repo_root_walks_past_submodule_git_file_to_super_repo_lockfile() {
     assert_eq!(find_repo_root(&sub_mod), super_root);
     assert_eq!(find_repo_root(&standalone), standalone);
 
-    // Linked git worktree nested inside a repo must NOT escape to the parent repo
-    let worktree = super_root.join(".worktrees/feat");
-    fs::create_dir_all(&worktree).unwrap();
-    fs::write(worktree.join(".git"), "gitdir: ../../.git/worktrees/feat\n").unwrap();
-    assert_eq!(find_repo_root(&worktree), worktree);
+    // Linked git worktrees (including under a `/modules/` path or worktree of a submodule) must
+    // stay isolated, while a submodule inside a worktree with no claimlock.lock stays at submodule.
+    let mod_super = dir.path().join("modules/app");
+    let mod_wt = mod_super.join(".worktrees/feat");
+    let sub_wt = mod_super.join(".worktrees/sub-feat");
+    let wt_sub = mod_wt.join("deps/sub");
+    for p in [&mod_wt, &sub_wt, &wt_sub] {
+        fs::create_dir_all(p).unwrap();
+    }
+    fs::write(mod_super.join("claimlock.lock"), "version = 1\n").unwrap();
+    fs::write(
+        mod_wt.join(".git"),
+        format!("gitdir: {}/.git/worktrees/feat\n", mod_super.display()),
+    )
+    .unwrap();
+    fs::write(
+        sub_wt.join(".git"),
+        format!(
+            "gitdir: {}/.git/modules/sub/worktrees/sub-feat\n",
+            mod_super.display()
+        ),
+    )
+    .unwrap();
+    fs::write(
+        wt_sub.join(".git"),
+        "gitdir: ../../../../.git/worktrees/feat/modules/sub\n",
+    )
+    .unwrap();
+    assert_eq!(find_repo_root(&mod_wt), mod_wt);
+    assert_eq!(find_repo_root(&sub_wt), sub_wt);
+    assert_eq!(find_repo_root(&wt_sub), wt_sub);
 
     // Submodule inside a super-repo WITHOUT `.claimlock.toml` / `claimlock.lock` stays at submodule
     let plain_super = dir.path().join("plain-super");

@@ -372,10 +372,40 @@ fn is_submodule_gitfile(git_path: &Path) -> bool {
         .next()
         .and_then(|line| line.trim().strip_prefix("gitdir:"))
         .map(str::trim)
+        .filter(|s| !s.is_empty())
     else {
         return false;
     };
-    gitdir.contains("/modules/") || gitdir.contains("\\modules\\")
+    // Linked git worktrees always contain a `commondir` file inside their gitdir; submodules do not.
+    if let Some(base_dir) = git_path.parent() {
+        let resolved = if Path::new(gitdir).is_absolute() {
+            PathBuf::from(gitdir)
+        } else {
+            base_dir.join(gitdir)
+        };
+        if fs::symlink_metadata(resolved.join("commondir")).is_ok() {
+            return false;
+        }
+    }
+    let normalized = gitdir.replace('\\', "/");
+    let Some(after_git) = normalized
+        .rsplit_once("/.git/")
+        .map(|(_, tail)| tail)
+        .or_else(|| normalized.strip_prefix(".git/"))
+    else {
+        return false;
+    };
+    let mut last_kind: Option<&str> = None;
+    let mut has_child_after_kind = false;
+    for seg in after_git.split('/').filter(|s| !s.is_empty()) {
+        if matches!(seg, "modules" | "worktrees") {
+            last_kind = Some(seg);
+            has_child_after_kind = false;
+        } else if last_kind.is_some() {
+            has_child_after_kind = true;
+        }
+    }
+    last_kind == Some("modules") && has_child_after_kind
 }
 
 pub(crate) fn find_repo_root(start: &Path) -> PathBuf {

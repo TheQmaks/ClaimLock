@@ -194,34 +194,45 @@ fn resolve_go_struct_field_candidates(
     out
 }
 
+fn first_non_comment_named_child(node: Node<'_>) -> Option<Node<'_>> {
+    let mut cur = node.walk();
+    node.named_children(&mut cur)
+        .find(|c| c.kind() != "comment")
+}
+
 fn unwrap_js_expr_wrapper(node: Node<'_>) -> Option<Node<'_>> {
     match node.kind() {
-        "parenthesized_expression" => {
+        "parenthesized_expression" => first_non_comment_named_child(node),
+        "type_assertion" => {
             let mut cur = node.walk();
             node.named_children(&mut cur)
-                .find(|c| c.kind() != "comment")
+                .filter(|c| c.kind() != "comment")
+                .last()
         }
-        "as_expression" | "satisfies_expression" | "non_null_expression" | "type_assertion" => {
-            node.child_by_field_name("expression").or_else(|| {
-                let mut cur = node.walk();
-                node.named_children(&mut cur)
-                    .find(|c| c.kind() != "comment")
-            })
-        }
+        "as_expression" | "satisfies_expression" | "non_null_expression" => node
+            .child_by_field_name("expression")
+            .or_else(|| first_non_comment_named_child(node)),
         _ => None,
     }
 }
 
 fn unwrap_js_ts_callable(primary: Node<'_>) -> Option<Node<'_>> {
     let mut node = match primary.kind() {
-        "export_statement" | "ambient_declaration" => {
-            let inner = primary.child_by_field_name("declaration")?;
+        "export_statement" => {
+            let inner = primary
+                .child_by_field_name("declaration")
+                .or_else(|| first_non_comment_named_child(primary))?;
             if inner.kind() == "ambient_declaration" {
-                inner.child_by_field_name("declaration")?
+                inner
+                    .child_by_field_name("declaration")
+                    .or_else(|| first_non_comment_named_child(inner))?
             } else {
                 inner
             }
         }
+        "ambient_declaration" => primary
+            .child_by_field_name("declaration")
+            .or_else(|| first_non_comment_named_child(primary))?,
         "variable_declarator" | "public_field_definition" | "field_definition" => {
             primary.child_by_field_name("value")?
         }
