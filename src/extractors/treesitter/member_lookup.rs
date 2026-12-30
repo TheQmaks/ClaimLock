@@ -194,27 +194,58 @@ fn resolve_go_struct_field_candidates(
     out
 }
 
-fn unwrap_js_ts_callable(primary: Node<'_>) -> Option<Node<'_>> {
-    match primary.kind() {
-        "function_declaration"
-        | "generator_function_declaration"
-        | "function_signature"
-        | "method_definition"
-        | "method_signature"
-        | "abstract_method_signature"
-        | "function_expression"
-        | "generator_function"
-        | "arrow_function" => Some(primary),
-        "variable_declarator" | "public_field_definition" | "field_definition" => {
-            let val = primary.child_by_field_name("value")?;
-            matches!(
-                val.kind(),
-                "arrow_function" | "function_expression" | "generator_function"
-            )
-            .then_some(val)
+fn unwrap_js_expr_wrapper(node: Node<'_>) -> Option<Node<'_>> {
+    match node.kind() {
+        "parenthesized_expression" => {
+            let mut cur = node.walk();
+            node.named_children(&mut cur)
+                .find(|c| c.kind() != "comment")
+        }
+        "as_expression" | "satisfies_expression" | "non_null_expression" | "type_assertion" => {
+            node.child_by_field_name("expression").or_else(|| {
+                let mut cur = node.walk();
+                node.named_children(&mut cur)
+                    .find(|c| c.kind() != "comment")
+            })
         }
         _ => None,
     }
+}
+
+fn unwrap_js_ts_callable(primary: Node<'_>) -> Option<Node<'_>> {
+    let mut node = match primary.kind() {
+        "export_statement" | "ambient_declaration" => {
+            let inner = primary.child_by_field_name("declaration")?;
+            if inner.kind() == "ambient_declaration" {
+                inner.child_by_field_name("declaration")?
+            } else {
+                inner
+            }
+        }
+        "variable_declarator" | "public_field_definition" | "field_definition" => {
+            primary.child_by_field_name("value")?
+        }
+        "assignment_expression" => primary.child_by_field_name("right")?,
+        _ => primary,
+    };
+    for _ in 0..MAX_AST_DEPTH {
+        if matches!(
+            node.kind(),
+            "function_declaration"
+                | "generator_function_declaration"
+                | "function_signature"
+                | "method_definition"
+                | "method_signature"
+                | "abstract_method_signature"
+                | "function_expression"
+                | "generator_function"
+                | "arrow_function"
+        ) {
+            return Some(node);
+        }
+        node = unwrap_js_expr_wrapper(node)?;
+    }
+    None
 }
 
 fn rest_pattern_matches_ident(rest: Node<'_>, src: &[u8], param_name: &str) -> bool {
@@ -323,6 +354,25 @@ fn collect_js_ts_param_matches(
     }
 }
 
+fn collect_js_ts_callable_params(
+    callable: Node<'_>,
+    src: &[u8],
+    param_name: &str,
+    out: &mut Vec<CachedSymbolMatch>,
+) {
+    if let Some(params) = callable.child_by_field_name("parameters") {
+        let mut cur = params.walk();
+        for param in params.named_children(&mut cur) {
+            collect_js_ts_param_matches(param, src, param_name, out);
+        }
+    } else if callable.kind() == "arrow_function"
+        && let Some(single) = callable.child_by_field_name("parameter")
+        && node_text(single, src) == param_name
+    {
+        out.push(CachedSymbolMatch::new(single, None));
+    }
+}
+
 fn resolve_js_ts_param_candidates(
     index: &CachedSymbolIndex,
     root: Node<'_>,
@@ -347,17 +397,19 @@ fn resolve_js_ts_param_candidates(
         let Some(callable) = unwrap_js_ts_callable(primary) else {
             continue;
         };
-        if let Some(params) = callable.child_by_field_name("parameters") {
-            let mut cur = params.walk();
-            for param in params.named_children(&mut cur) {
-                collect_js_ts_param_matches(param, src, param_name, &mut out);
+        if matches!(
+            callable.kind(),
+            "function_signature" | "method_signature" | "abstract_method_signature"
+        ) {
+            for loc in m.prefix_locators() {
+                if let Some(ov_node) = loc.resolve(root)
+                    && let Some(ov_callable) = unwrap_js_ts_callable(ov_node)
+                {
+                    collect_js_ts_callable_params(ov_callable, src, param_name, &mut out);
+                }
             }
-        } else if callable.kind() == "arrow_function"
-            && let Some(single) = callable.child_by_field_name("parameter")
-            && node_text(single, src) == param_name
-        {
-            out.push(CachedSymbolMatch::new(single, None));
         }
+        collect_js_ts_callable_params(callable, src, param_name, &mut out);
     }
     out
 }

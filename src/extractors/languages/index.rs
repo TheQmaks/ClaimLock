@@ -10,8 +10,6 @@ pub(crate) struct SymbolMatch<'tree> {
     pub(crate) prefix_nodes: Vec<Node<'tree>>,
     /// Same-line modifier tokens preceding the declaration (e.g. `export`, `default`, `const`).
     pub(crate) inline_prefix_nodes: Vec<Node<'tree>>,
-    pub(crate) prefix_slice_keys: [(usize, usize); 2],
-    pub(crate) inline_prefix_slice_key: (usize, usize),
     pub(crate) value_node: Option<Node<'tree>>,
     /// Go `const_declaration` spec index when `value_node` references `iota`.
     pub(crate) go_iota_index: Option<usize>,
@@ -309,8 +307,6 @@ impl CachedSymbolMatch {
             node: self.node.resolve(root)?,
             prefix_nodes: Vec::new(),
             inline_prefix_nodes: Vec::new(),
-            prefix_slice_keys: [self.outer_prefix_slice_key(), self.prefix_slice_key()],
-            inline_prefix_slice_key: self.inline_prefix_slice_key(),
             value_node: resolve_opt(self.value_node)?,
             go_iota_index: self.go_iota_index,
             go_type_node: resolve_opt(self.go_type_node)?,
@@ -332,8 +328,6 @@ impl CachedSymbolMatch {
             node: self.node.resolve(root)?,
             prefix_nodes,
             inline_prefix_nodes,
-            prefix_slice_keys: [self.outer_prefix_slice_key(), self.prefix_slice_key()],
-            inline_prefix_slice_key: self.inline_prefix_slice_key(),
             value_node: resolve_opt(self.value_node)?,
             go_iota_index: self.go_iota_index,
             go_type_node: resolve_opt(self.go_type_node)?,

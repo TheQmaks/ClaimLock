@@ -13,6 +13,7 @@ const MAX_MD_CONTAINER_DEPTH: usize = 128;
 #[derive(Debug)]
 pub(crate) struct MarkdownLineMask {
     pub(crate) code_or_frontmatter: Vec<bool>,
+    pub(crate) fenced_open_line: Vec<Option<usize>>,
     pub(crate) in_raw_html_block: Vec<bool>,
     pub(crate) type6_html_block_id: Vec<usize>,
     pub(crate) inside_html_comment: Vec<bool>,
@@ -51,7 +52,7 @@ enum HtmlCommentState {
 
 struct ContainerFrame {
     kind: ContainerKind,
-    active_fence: Option<(char, usize, usize)>,
+    active_fence: Option<(char, usize, usize, usize)>,
     active_html_block: Option<HtmlBlockKind>,
     type6_id: usize,
     type6_lex: HtmlLexState,
@@ -305,9 +306,10 @@ impl MaskScanState {
             self.scan_paragraph_or_comment_line(lines, idx, cursor, last_bq_byte_pos, mask);
             return true;
         }
-        if let Some((fence_ch, fence_len, max_indent)) = frame.active_fence {
+        if let Some((fence_ch, fence_len, max_indent, open_idx)) = frame.active_fence {
             mask.code_or_frontmatter[idx] = true;
             let next_ctx = if cursor.is_closing_fence(fence_ch, fence_len, max_indent) {
+                mask.fenced_open_line[idx] = Some(open_idx);
                 frame.active_fence = None;
                 LineCtx::BlankOrStart
             } else {
@@ -406,7 +408,7 @@ impl MaskScanState {
         if let Some((fence_ch, fence_len)) = cursor.parse_opening_fence(3) {
             mask.code_or_frontmatter[idx] = true;
             if let Some(f) = self.top_mut() {
-                f.active_fence = Some((fence_ch, fence_len, 3));
+                f.active_fence = Some((fence_ch, fence_len, 3, idx));
                 f.set_non_paragraph_ctx(LineCtx::Other);
             }
             return StepOutcome::Done;
@@ -636,6 +638,7 @@ enum StepOutcome {
 pub(crate) fn scan_markdown_line_mask(lines: &[&str]) -> MarkdownLineMask {
     let mut mask = MarkdownLineMask {
         code_or_frontmatter: vec![false; lines.len()],
+        fenced_open_line: vec![None; lines.len()],
         in_raw_html_block: vec![false; lines.len()],
         type6_html_block_id: vec![0; lines.len()],
         inside_html_comment: vec![false; lines.len()],

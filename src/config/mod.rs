@@ -35,8 +35,11 @@ use self::paths::{is_git_segment, normalize_platform_path, path_to_posix};
 pub(crate) use self::paths::{
     resolve_directive_target_with_cache, resolve_target_for_extraction_with_cache,
 };
+#[cfg(target_os = "macos")]
+pub(crate) use self::repos::resolve_mount_fs_path;
 pub(crate) use self::repos::{
-    RepoMounts, normalize_cli_mount_path, resolve_directive_target_with_mounts,
+    RepoMounts, alias_env_var_name, collect_mount_git_changed_files, is_bare_mount_root,
+    normalize_cli_mount_path, probe_existing_mount_target, resolve_directive_target_with_mounts,
     resolve_target_for_extraction_with_mounts, validate_repo_alias,
 };
 pub(crate) use self::walk::{list_git_changed_files, list_repo_files_scoped};
@@ -52,7 +55,7 @@ const MAX_RESOLVED_CACHE_BYTES: usize = 16 * 1024 * 1024;
 
 pub(super) type CachedTargetErr = (String, Vec<String>);
 type ResolvedTargetMap = HashMap<(PathBuf, String), Result<ResolvedTargetPaths, CachedTargetErr>>;
-type PrefixCacheMap = HashMap<PathBuf, Result<CachedPrefixState, CachedTargetErr>>;
+type PrefixCacheMap = HashMap<(PathBuf, PathBuf), Result<CachedPrefixState, CachedTargetErr>>;
 #[cfg(any(target_os = "macos", windows))]
 type DirEntryNamesMap = HashMap<PathBuf, Arc<DirEntryNames>>;
 
@@ -159,31 +162,33 @@ impl VerifiedDirCache {
 
     pub(super) fn get_dir_prefix(
         &self,
-        path: &Path,
+        canonical_root: &Path,
+        logical_prefix: &Path,
     ) -> Option<Result<CachedPrefixState, CachedTargetErr>> {
-        self.dir_prefixes[Self::shard_index(path)]
+        self.dir_prefixes[Self::shard_index(logical_prefix)]
             .read()
             .ok()?
-            .get(path)
+            .get(&(canonical_root.to_path_buf(), logical_prefix.to_path_buf()))
             .cloned()
     }
 
     pub(super) fn insert_dir_prefix(
         &self,
+        canonical_root: &Path,
         logical_prefix: PathBuf,
         depth: usize,
         state: Result<CachedPrefixState, CachedTargetErr>,
     ) {
         let shard = &self.dir_prefixes[Self::shard_index(&logical_prefix)];
-        if shard
-            .read()
-            .is_ok_and(|guard| guard.contains_key(&logical_prefix))
-        {
+        let key = (canonical_root.to_path_buf(), logical_prefix);
+        if shard.read().is_ok_and(|guard| guard.contains_key(&key)) {
             return;
         }
-        let approx = logical_prefix
+        let approx = key
+            .0
             .as_os_str()
             .len()
+            .saturating_add(key.1.as_os_str().len())
             .saturating_add(match &state {
                 Ok(s) => s
                     .cur
@@ -201,9 +206,9 @@ impl VerifiedDirCache {
         }
         if let Ok(mut guard) = shard.write()
             && guard.len() < MAX_VERIFIED_DIR_CACHE_ENTRIES_PER_SHARD
-            && !guard.contains_key(&logical_prefix)
+            && !guard.contains_key(&key)
         {
-            guard.insert(logical_prefix, state);
+            guard.insert(key, state);
             self.max_prefix_depth.fetch_max(depth, Ordering::Release);
         } else {
             self.cached_bytes.fetch_sub(approx, Ordering::Relaxed);
@@ -358,6 +363,21 @@ pub(super) fn load_dir_entry_names(dir: &Path) -> Option<DirEntryNames> {
     Some(names)
 }
 
+fn is_submodule_gitfile(git_path: &Path) -> bool {
+    let Ok(Some(raw)) = read_bounded_regular_string(git_path, 4096) else {
+        return false;
+    };
+    let Some(gitdir) = raw
+        .lines()
+        .next()
+        .and_then(|line| line.trim().strip_prefix("gitdir:"))
+        .map(str::trim)
+    else {
+        return false;
+    };
+    gitdir.contains("/modules/") || gitdir.contains("\\modules\\")
+}
+
 pub(crate) fn find_repo_root(start: &Path) -> PathBuf {
     let base = if start.is_file() {
         start.parent().unwrap_or(start)
@@ -371,13 +391,15 @@ pub(crate) fn find_repo_root(start: &Path) -> PathBuf {
         {
             return ancestor.to_path_buf();
         }
-        if let Ok(meta) = fs::symlink_metadata(ancestor.join(".git")) {
-            if first_git_root.is_none() {
-                first_git_root = Some(ancestor.to_path_buf());
+        let git_path = ancestor.join(".git");
+        if let Ok(meta) = fs::symlink_metadata(&git_path) {
+            if meta.file_type().is_file() && is_submodule_gitfile(&git_path) {
+                if first_git_root.is_none() {
+                    first_git_root = Some(ancestor.to_path_buf());
+                }
+                continue;
             }
-            if meta.file_type().is_dir() {
-                return ancestor.to_path_buf();
-            }
+            return first_git_root.unwrap_or_else(|| ancestor.to_path_buf());
         }
     }
     first_git_root.unwrap_or_else(|| base.to_path_buf())
@@ -399,6 +421,7 @@ pub(crate) fn load_config(repo_root: &Path) -> Result<Config, ClaimLockError> {
             path.display()
         )));
     }
+    let mut seen_env_vars: HashMap<String, String> = HashMap::new();
     for (alias, entry) in &cfg.repos {
         validate_repo_alias(alias).map_err(|msg| {
             ClaimLockError::Config(format!(
@@ -409,6 +432,13 @@ pub(crate) fn load_config(repo_root: &Path) -> Result<Config, ClaimLockError> {
         if entry.path().trim().is_empty() {
             return Err(ClaimLockError::Config(format!(
                 "invalid {}: [repos] entry '{alias}' path must not be empty",
+                path.display()
+            )));
+        }
+        let env_var = alias_env_var_name(alias);
+        if let Some(prev) = seen_env_vars.insert(env_var.clone(), alias.clone()) {
+            return Err(ClaimLockError::Config(format!(
+                "invalid {}: [repos] aliases '{prev}' and '{alias}' map to the same override env var '{env_var}'",
                 path.display()
             )));
         }

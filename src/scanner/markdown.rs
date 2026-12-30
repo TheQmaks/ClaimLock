@@ -45,10 +45,12 @@ pub(super) fn scan_html_or_xml(text: &str, is_xml: bool) -> Vec<RawDirective> {
     let max_collect = MAX_DIRECTIVES_PER_FILE + 1;
     let (standalone, directive_lines) = collect_html_directive_lines(&lines, is_xml, max_collect);
     let no_flags = vec![false; lines.len()];
+    let no_open_fences = vec![None; lines.len()];
     let no_offsets = vec![0usize; lines.len()];
     let ctx = MarkdownScanCtx {
         lines: &lines,
         skip_lines: &no_flags,
+        fenced_open_line: &no_open_fences,
         atx_headings: &no_flags,
         bq_depths: &no_offsets,
         bq_content_starts: &no_offsets,
@@ -68,6 +70,7 @@ fn scan_markdown_impl(text: &str, is_mdx: bool) -> Vec<RawDirective> {
     let ctx = MarkdownScanCtx {
         lines: &lines,
         skip_lines: &masks.code_or_frontmatter,
+        fenced_open_line: &masks.fenced_open_line,
         atx_headings: &masks.atx_heading,
         bq_depths: &masks.bq_depths,
         bq_content_starts: &masks.bq_content_starts,

@@ -1,5 +1,6 @@
 use crate::extractors::markdown_text::{parse_atx_heading, parse_markdown_list_marker_col};
 
+use super::directive::MAX_CLAIM_TEXT_BYTES;
 use super::{RawDirective, truncate_claim_text};
 
 pub(super) enum MarkdownClaimSource {
@@ -16,6 +17,7 @@ pub(super) struct MarkdownDirectiveLine {
 pub(super) struct MarkdownScanCtx<'a> {
     pub(super) lines: &'a [&'a str],
     pub(super) skip_lines: &'a [bool],
+    pub(super) fenced_open_line: &'a [Option<usize>],
     pub(super) atx_headings: &'a [bool],
     pub(super) bq_depths: &'a [usize],
     pub(super) bq_content_starts: &'a [usize],
@@ -137,11 +139,8 @@ fn resolve_standalone_claim(
         if index.next_content_line[g_start - 1] == g_start - 1 {
             return cached_preceding_claim(ctx, g_start - 1, last_preceding_claim);
         }
-        if ctx.skip_lines[g_start - 1]
-            && let Some(fenced) =
-                cached_preceding_fenced_claim(ctx, g_start - 1, last_preceding_claim)
-        {
-            return fenced;
+        if let Some(open_idx) = ctx.fenced_open_line[g_start - 1] {
+            return truncate_claim_text(&join_lines_bounded(&ctx.lines[open_idx..g_start]));
         }
     }
 
@@ -204,11 +203,7 @@ fn collect_preceding_md_block(ctx: &MarkdownScanCtx<'_>, end_idx: usize) -> Stri
             break;
         }
     }
-    ctx.lines[start..=end_idx]
-        .iter()
-        .map(|l| l.trim())
-        .collect::<Vec<_>>()
-        .join("\n")
+    join_lines_bounded(&ctx.lines[start..=end_idx])
 }
 
 fn collect_following_md_block_at(ctx: &MarkdownScanCtx<'_>, start: usize) -> String {
@@ -233,67 +228,21 @@ fn collect_following_md_block_at(ctx: &MarkdownScanCtx<'_>, start: usize) -> Str
         }
         end = next;
     }
-    ctx.lines[start..=end]
-        .iter()
-        .map(|l| l.trim())
-        .collect::<Vec<_>>()
-        .join("\n")
+    join_lines_bounded(&ctx.lines[start..=end])
 }
 
-fn cached_preceding_fenced_claim(
-    ctx: &MarkdownScanCtx<'_>,
-    end_idx: usize,
-    cache: &mut Option<(usize, String)>,
-) -> Option<String> {
-    if let Some((cached_end, cached_claim)) = cache
-        && *cached_end == end_idx
-    {
-        return Some(cached_claim.clone());
-    }
-    let (ch, close_len) = closing_fence_marker(ctx.line_content(end_idx))?;
-    let base_depth = ctx.bq_depths[end_idx];
-    let mut start = end_idx;
-    let mut found_open = false;
-    while start > 0 {
-        let prev = start - 1;
-        if !ctx.skip_lines[prev] || ctx.bq_depths[prev] != base_depth {
-            break;
+fn join_lines_bounded(lines: &[&str]) -> String {
+    let mut out = String::new();
+    for (idx, line) in lines.iter().enumerate() {
+        if idx > 0 {
+            out.push('\n');
         }
-        start = prev;
-        if is_matching_open_fence(ctx.line_content(prev), ch, close_len) {
-            found_open = true;
+        out.push_str(line.trim());
+        if out.len() > MAX_CLAIM_TEXT_BYTES {
             break;
         }
     }
-    if !found_open {
-        return None;
-    }
-    let raw = ctx.lines[start..=end_idx]
-        .iter()
-        .map(|l| l.trim())
-        .collect::<Vec<_>>()
-        .join("\n");
-    let computed = truncate_claim_text(&raw);
-    *cache = Some((end_idx, computed.clone()));
-    Some(computed)
-}
-
-fn closing_fence_marker(line: &str) -> Option<(u8, usize)> {
-    let trimmed = line.trim_matches([' ', '\t']);
-    let &ch = trimmed.as_bytes().first()?;
-    if !matches!(ch, b'`' | b'~') || trimmed.len() < 3 {
-        return None;
-    }
-    trimmed
-        .bytes()
-        .all(|b| b == ch)
-        .then_some((ch, trimmed.len()))
-}
-
-fn is_matching_open_fence(line: &str, ch: u8, close_len: usize) -> bool {
-    let trimmed = line.trim_start_matches([' ', '\t']);
-    let run = trimmed.bytes().take_while(|&b| b == ch).count();
-    run >= 3 && run <= close_len && (ch != b'`' || !trimmed[run..].contains('`'))
+    out
 }
 
 fn is_markdown_table_row(line: &str) -> bool {

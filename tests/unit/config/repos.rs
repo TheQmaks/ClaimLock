@@ -182,6 +182,20 @@ fn test_find_repo_root_walks_past_submodule_git_file_to_super_repo_lockfile() {
     assert_eq!(find_repo_root(&sub_nested), super_root);
     assert_eq!(find_repo_root(&sub_mod), super_root);
     assert_eq!(find_repo_root(&standalone), standalone);
+
+    // Linked git worktree nested inside a repo must NOT escape to the parent repo
+    let worktree = super_root.join(".worktrees/feat");
+    fs::create_dir_all(&worktree).unwrap();
+    fs::write(worktree.join(".git"), "gitdir: ../../.git/worktrees/feat\n").unwrap();
+    assert_eq!(find_repo_root(&worktree), worktree);
+
+    // Submodule inside a super-repo WITHOUT `.claimlock.toml` / `claimlock.lock` stays at submodule
+    let plain_super = dir.path().join("plain-super");
+    let plain_sub = plain_super.join("sub");
+    fs::create_dir_all(plain_super.join(".git")).unwrap();
+    fs::create_dir_all(&plain_sub).unwrap();
+    fs::write(plain_sub.join(".git"), "gitdir: ../.git/modules/sub\n").unwrap();
+    assert_eq!(find_repo_root(&plain_sub), plain_sub);
 }
 
 #[test]
@@ -270,4 +284,128 @@ fn test_mounted_repo_rejects_symlink_escape_outside_mount_root() {
     assert!(rep.failed);
     assert_eq!(rep.issues.len(), 1);
     assert_eq!(rep.issues[0].kind, IssueKind::InvalidTarget);
+}
+
+#[cfg(unix)]
+#[test]
+fn test_nested_mount_prefix_cache_isolation_blocks_intermediate_symlink_escape() {
+    use std::os::unix::fs::symlink;
+
+    // Arrange: nested mount `[repos] sub = "vendor/sub"` with `vendor/sub/esc -> ..`
+    // Local `vendor/sub/esc/sub/a.rs` is valid inside `/repo`, but `@sub/esc/sub/a.rs`
+    // escapes `@sub` via `esc -> ..` and MUST fail even after local prefix is cached.
+    let dir = TempDir::new().unwrap();
+    let sub_dir = dir.path().join("vendor/sub");
+    fs::create_dir_all(&sub_dir).unwrap();
+    fs::write(sub_dir.join("a.rs"), "pub const A: usize = 1;\n").unwrap();
+    symlink("..", sub_dir.join("esc")).unwrap();
+    let canon_root = fs::canonicalize(dir.path()).unwrap();
+    let canon_sub = fs::canonicalize(&sub_dir).unwrap();
+    let mut cfg = Config::default();
+    cfg.repos.insert(
+        "sub".to_owned(),
+        crate::models::RepoMountEntry::Path("vendor/sub".to_owned()),
+    );
+    let mounts = RepoMounts::from_config(&canon_root, &cfg).unwrap();
+    let dir_cache = VerifiedDirCache::new();
+
+    // Act: warm `dir_prefixes` via valid local path, then resolve escaping mounted path
+    let local_ok = resolve_directive_target_with_mounts(
+        &canon_root,
+        &mounts,
+        "vendor/sub/esc/sub/a.rs",
+        Some(&dir_cache),
+    );
+    let mount_escape = resolve_directive_target_with_mounts(
+        &canon_root,
+        &mounts,
+        "@sub/esc/sub/a.rs",
+        Some(&dir_cache),
+    );
+
+    // Also test reverse order: `@sub/shared/a.rs` fails, local `vendor/sub/shared/a.rs` still passes
+    fs::create_dir_all(dir.path().join("shared")).unwrap();
+    fs::write(dir.path().join("shared/b.rs"), "pub const B: usize = 2;\n").unwrap();
+    symlink("../../shared", sub_dir.join("shared")).unwrap();
+    let mount_shared_err = resolve_directive_target_with_mounts(
+        &canon_root,
+        &mounts,
+        "@sub/shared/b.rs",
+        Some(&dir_cache),
+    );
+    let local_shared_ok = resolve_directive_target_with_mounts(
+        &canon_root,
+        &mounts,
+        "vendor/sub/shared/b.rs",
+        Some(&dir_cache),
+    );
+
+    // Assert
+    assert!(local_ok.is_ok());
+    assert!(
+        mount_escape.is_err(),
+        "nested mount symlink escape must fail"
+    );
+    assert!(mount_shared_err.is_err());
+    assert!(
+        local_shared_ok.is_ok(),
+        "mount failure must not poison local prefix cache"
+    );
+    assert_eq!(mounts.get("sub"), Some(&MountedRepoState::Ready(canon_sub)));
+}
+
+#[test]
+fn test_mount_cli_dot_path_hash_filename_and_subdir_git_changed_only() {
+    // Arrange: sibling monorepo with mounted subdir `services/api` + filename containing `#`
+    let workspace = TempDir::new().unwrap();
+    let docs_repo = workspace.path().join("docs");
+    let mono_repo = workspace.path().join("mono");
+    let api_sub = mono_repo.join("services/api");
+    fs::create_dir_all(&docs_repo).unwrap();
+    fs::create_dir_all(api_sub.join("docs")).unwrap();
+    init_git_repo(&docs_repo);
+    init_git_repo(&mono_repo);
+
+    fs::write(api_sub.join("docs/c#.md"), "# Install\nRun setup.\n").unwrap();
+    run_git(&mono_repo, &["add", "."]);
+    run_git(&mono_repo, &["commit", "-m", "init mono"]);
+
+    fs::write(
+        docs_repo.join(".claimlock.toml"),
+        "[repos]\napi = \"../mono/services/api\"\n",
+    )
+    .unwrap();
+    fs::write(
+        docs_repo.join("README.md"),
+        "Setup guide.\n<!-- claimlock: \"@api/docs/c#.md\"#Install (body) -->\n",
+    )
+    .unwrap();
+    let engine = ClaimLockEngine::new(docs_repo.clone());
+    assert_eq!(engine.lock(&LockOptions::default()).unwrap().added.len(), 1);
+    run_git(&docs_repo, &["add", "."]);
+    run_git(&docs_repo, &["commit", "-m", "init docs"]);
+
+    // Act 1: `check @api/.` matches all `@api` bindings; `refs @api/docs/c#.md#Install` probes `#`
+    let dot_check = engine
+        .check(&CheckOptions {
+            paths: vec!["@api/.".to_owned()],
+            ..CheckOptions::default()
+        })
+        .unwrap();
+    assert!(!dot_check.failed);
+    assert_eq!(dot_check.checked_count, 1);
+    let hash_refs = engine.refs("@api/docs/c#.md#Install", true).unwrap();
+    assert_eq!(hash_refs.len(), 1);
+    assert!(engine.refs("@api", true).is_err());
+
+    // Act 2: mutating inside mounted git subdirectory triggers `--changed-only` STALE
+    fs::write(api_sub.join("docs/c#.md"), "# Install\nRun new setup.\n").unwrap();
+    let changed = engine
+        .check(&CheckOptions {
+            changed_only: true,
+            ..CheckOptions::default()
+        })
+        .unwrap();
+    assert!(changed.failed);
+    assert_eq!(changed.issues[0].kind, IssueKind::Stale);
 }

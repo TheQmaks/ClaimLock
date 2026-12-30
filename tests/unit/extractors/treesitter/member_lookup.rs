@@ -323,3 +323,153 @@ fn test_js_param_selectors_and_missing_param_error() {
         }
     ));
 }
+
+#[test]
+fn test_rust_lazy_member_prefix_errors_avoid_arc_pointer_reuse_aba() {
+    // Arrange: valid attributed field + broken attributed field queried in both orders on the
+    // same `ParsedSource` so allocator reuse of ephemeral `Arc<[NodeLocator]>` cannot poison cache.
+    let dir = TempDir::new().unwrap();
+    fs::write(
+        dir.path().join("aba.rs"),
+        concat!(
+            "pub struct Config {\n",
+            "    #[serde(default = \"a\")]\n",
+            "    pub ok_field: u64,\n",
+            "    #[cfg(]\n",
+            "    pub bad_field: u32,\n",
+            "}\n",
+        ),
+    )
+    .unwrap();
+
+    // Order 1: ok_field -> bad_field
+    let mut reg1 = ExtractorRegistry::new();
+    let ok1 = reg1
+        .extract(
+            dir.path(),
+            "aba.rs",
+            Some("Config.ok_field"),
+            SliceKind::Body,
+        )
+        .unwrap();
+    let ok1_colon = reg1
+        .extract(
+            dir.path(),
+            "aba.rs",
+            Some("Config::ok_field"),
+            SliceKind::Body,
+        )
+        .unwrap();
+    let bad1 = reg1
+        .extract(
+            dir.path(),
+            "aba.rs",
+            Some("Config.bad_field"),
+            SliceKind::Body,
+        )
+        .unwrap_err();
+    assert_eq!(ok1.sig, ok1_colon.sig);
+    assert!(matches!(
+        bad1,
+        ClaimLockError::TargetResolution {
+            kind: IssueKind::Broken,
+            ..
+        }
+    ));
+
+    // Order 2: bad_field -> ok_field
+    let mut reg2 = ExtractorRegistry::new();
+    let bad2 = reg2
+        .extract(
+            dir.path(),
+            "aba.rs",
+            Some("Config.bad_field"),
+            SliceKind::Body,
+        )
+        .unwrap_err();
+    let ok2 = reg2
+        .extract(
+            dir.path(),
+            "aba.rs",
+            Some("Config.ok_field"),
+            SliceKind::Body,
+        )
+        .unwrap();
+    assert!(matches!(
+        bad2,
+        ClaimLockError::TargetResolution {
+            kind: IssueKind::Broken,
+            ..
+        }
+    ));
+    assert_eq!(ok2.sig, ok1.sig);
+}
+
+#[test]
+fn test_ts_wrapped_callables_and_overloaded_interface_method_params() {
+    // Arrange
+    let dir = TempDir::new().unwrap();
+    fs::write(
+        dir.path().join("wrapped.ts"),
+        concat!(
+            "export const retry = ((attempts = 3) => attempts) as (n?: number) => number;\n",
+            "export const clamp = ((max = 10) => max) satisfies (n?: number) => number;\n",
+            "export interface Client {\n",
+            "  request(url: string, retries?: number): void;\n",
+            "  request(opts: { timeout: number }): void;\n",
+            "}\n",
+        ),
+    )
+    .unwrap();
+    let mut reg = ExtractorRegistry::new();
+
+    // Act & Assert
+    assert_eq!(
+        reg.extract(
+            dir.path(),
+            "wrapped.ts",
+            Some("retry.attempts"),
+            SliceKind::Value
+        )
+        .unwrap()
+        .snapshot
+        .as_deref(),
+        Some("3")
+    );
+    assert_eq!(
+        reg.extract(
+            dir.path(),
+            "wrapped.ts",
+            Some("clamp.max"),
+            SliceKind::Value
+        )
+        .unwrap()
+        .snapshot
+        .as_deref(),
+        Some("10")
+    );
+    let ov_retries = reg
+        .extract(
+            dir.path(),
+            "wrapped.ts",
+            Some("Client.request.retries"),
+            SliceKind::Signature,
+        )
+        .unwrap();
+    assert!(
+        ov_retries
+            .snapshot
+            .as_deref()
+            .unwrap()
+            .contains("retries?: number")
+    );
+    let ov_opts = reg
+        .extract(
+            dir.path(),
+            "wrapped.ts",
+            Some("Client.request.opts"),
+            SliceKind::Exists,
+        )
+        .unwrap();
+    assert_eq!(ov_opts.canonical, "exists");
+}

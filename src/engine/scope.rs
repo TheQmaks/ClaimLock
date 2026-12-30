@@ -7,9 +7,12 @@ use std::path::PathBuf;
 #[cfg(target_os = "macos")]
 use std::sync::OnceLock;
 
+#[cfg(target_os = "macos")]
+use crate::config::resolve_mount_fs_path;
 use crate::config::{
-    RepoMounts, list_git_changed_files, normalize_cli_mount_path, normalize_cli_path_with_physical,
-    path_has_dir_prefix,
+    RepoMounts, collect_mount_git_changed_files, is_bare_mount_root, list_git_changed_files,
+    normalize_cli_mount_path, normalize_cli_path_with_physical, path_has_dir_prefix,
+    probe_existing_mount_target,
 };
 use crate::errors::ClaimLockError;
 use crate::extractors::is_markdown_path;
@@ -222,6 +225,8 @@ struct GitChangedScope {
     #[cfg(target_os = "macos")]
     canonical_root: Option<PathBuf>,
     #[cfg(target_os = "macos")]
+    mounts: RepoMounts,
+    #[cfg(target_os = "macos")]
     symlink_inodes: OnceLock<HashSet<(u64, u64)>>,
 }
 
@@ -244,13 +249,16 @@ impl GitChangedScope {
             #[cfg(target_os = "macos")]
             canonical_root: None,
             #[cfg(target_os = "macos")]
+            mounts: RepoMounts::default(),
+            #[cfg(target_os = "macos")]
             symlink_inodes: OnceLock::new(),
         }
     }
 
     #[cfg(target_os = "macos")]
-    fn with_canonical_root(mut self, canonical_root: PathBuf) -> Self {
+    fn with_canonical_root(mut self, canonical_root: PathBuf, mounts: RepoMounts) -> Self {
         self.canonical_root = Some(canonical_root);
+        self.mounts = mounts;
         self
     }
 
@@ -278,10 +286,11 @@ impl GitChangedScope {
         {
             self.contains(hop)
                 || self.canonical_root.as_deref().is_some_and(|root| {
-                    let inodes = self
-                        .symlink_inodes
-                        .get_or_init(|| collect_macos_symlink_inodes(root, self.files.iter()));
-                    !inodes.is_empty() && macos_path_matches_symlink_inode(root, hop, inodes)
+                    let inodes = self.symlink_inodes.get_or_init(|| {
+                        collect_macos_symlink_inodes(root, &self.mounts, self.files.iter())
+                    });
+                    !inodes.is_empty()
+                        && macos_path_matches_symlink_inode(root, &self.mounts, hop, inodes)
                 })
         }
         #[cfg(not(target_os = "macos"))]
@@ -294,12 +303,14 @@ impl GitChangedScope {
 #[cfg(target_os = "macos")]
 fn collect_macos_symlink_inodes<'a>(
     root: &Path,
+    mounts: &RepoMounts,
     paths: impl IntoIterator<Item = &'a String>,
 ) -> HashSet<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     let mut inodes = HashSet::new();
     for rel in paths {
-        if let Ok(meta) = fs::symlink_metadata(root.join(rel))
+        let fs_path = resolve_mount_fs_path(root, mounts, rel);
+        if let Ok(meta) = fs::symlink_metadata(&fs_path)
             && meta.file_type().is_symlink()
         {
             inodes.insert((meta.dev(), meta.ino()));
@@ -309,9 +320,15 @@ fn collect_macos_symlink_inodes<'a>(
 }
 
 #[cfg(target_os = "macos")]
-fn macos_path_matches_symlink_inode(root: &Path, rel: &str, inodes: &HashSet<(u64, u64)>) -> bool {
+fn macos_path_matches_symlink_inode(
+    root: &Path,
+    mounts: &RepoMounts,
+    rel: &str,
+    inodes: &HashSet<(u64, u64)>,
+) -> bool {
     use std::os::unix::fs::MetadataExt;
-    fs::symlink_metadata(root.join(rel)).is_ok_and(|meta| {
+    let fs_path = resolve_mount_fs_path(root, mounts, rel);
+    fs::symlink_metadata(&fs_path).is_ok_and(|meta| {
         meta.file_type().is_symlink() && inodes.contains(&(meta.dev(), meta.ino()))
     })
 }
@@ -321,6 +338,8 @@ pub(super) struct CheckScope {
     git_changed: Option<GitChangedScope>,
     #[cfg(target_os = "macos")]
     canonical_root: PathBuf,
+    #[cfg(target_os = "macos")]
+    mounts: RepoMounts,
     #[cfg(target_os = "macos")]
     path_symlink_inodes: OnceLock<HashSet<(u64, u64)>>,
 }
@@ -338,23 +357,10 @@ impl CheckScope {
             fs::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
         let git_changed = if opts.changed_only || opts.base_ref.is_some() {
             let mut changed = list_git_changed_files(repo_root, opts.base_ref.as_deref())?;
-            for (alias, mount_root) in mounts.iter_ready() {
-                if fs::symlink_metadata(mount_root.join(".git")).is_err() {
-                    continue;
-                }
-                let mount_changed = match opts.base_ref.as_deref() {
-                    None => list_git_changed_files(mount_root, None)?,
-                    Some(base) => {
-                        list_git_changed_files(mount_root, Some(base)).unwrap_or_default()
-                    }
-                };
-                for rel in mount_changed {
-                    changed.insert(format!("@{alias}/{rel}"));
-                }
-            }
+            collect_mount_git_changed_files(mounts, opts.base_ref.as_deref(), &mut changed)?;
             let scope = GitChangedScope::from_paths(changed);
             #[cfg(target_os = "macos")]
-            let scope = scope.with_canonical_root(canonical_root.clone());
+            let scope = scope.with_canonical_root(canonical_root.clone(), mounts.clone());
             Some(scope)
         } else {
             None
@@ -364,6 +370,8 @@ impl CheckScope {
             git_changed,
             #[cfg(target_os = "macos")]
             canonical_root,
+            #[cfg(target_os = "macos")]
+            mounts: mounts.clone(),
             #[cfg(target_os = "macos")]
             path_symlink_inodes: OnceLock::new(),
         })
@@ -415,9 +423,14 @@ impl CheckScope {
             return true;
         }
         let inodes = self.path_symlink_inodes.get_or_init(|| {
-            collect_macos_symlink_inodes(&self.canonical_root, scope.as_slice().iter())
+            collect_macos_symlink_inodes(
+                &self.canonical_root,
+                &self.mounts,
+                scope.as_slice().iter(),
+            )
         });
-        !inodes.is_empty() && macos_path_matches_symlink_inode(&self.canonical_root, hop, inodes)
+        !inodes.is_empty()
+            && macos_path_matches_symlink_inode(&self.canonical_root, &self.mounts, hop, inodes)
     }
 
     /// Returns an empty scan list (`Some(Vec::new())`) when git reports zero changed files,
@@ -497,6 +510,9 @@ pub(super) fn resolve_cli_target<'a>(
         let (norm_path, phys_path) = normalize_part(raw)?;
         return Ok((norm_path, phys_path, None));
     }
+    if let Some(probed) = probe_existing_mount_target(mounts, raw, MAX_CLI_TARGET_HASH_PROBES) {
+        return Ok(probed);
+    }
     let (mount_path_part, mount_selector) = split_unquoted_target(raw);
     if let Some(mount_res) = normalize_cli_mount_path(mounts, mount_path_part) {
         let (norm_path, phys_path) = mount_res?;
@@ -570,7 +586,7 @@ pub(super) fn normalize_target_arg(
     raw: &str,
 ) -> Result<TargetFilter, ClaimLockError> {
     let (norm_path, phys_path, selector) = resolve_cli_target(repo_root, cwd, mounts, raw)?;
-    if norm_path.is_empty() {
+    if norm_path.is_empty() || is_bare_mount_root(mounts, &norm_path) {
         return Err(ClaimLockError::invalid_target(
             raw,
             "target path resolves to repository root",

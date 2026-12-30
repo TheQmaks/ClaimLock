@@ -12,7 +12,7 @@ mod tests;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::config::{RepoMounts, canonicalize_repo_root, load_config};
+use crate::config::{RepoMounts, canonicalize_repo_root, is_bare_mount_root, load_config};
 use crate::errors::ClaimLockError;
 use crate::lockfile::{LOCKFILE_NAME, Lockfile, load_lockfile, save_lockfile};
 use crate::models::{
@@ -326,7 +326,9 @@ impl ClaimLockEngine {
         let (config, lockfile, mounts) = self.load_repo_meta()?;
         let (norm_path, phys_path, query_sel) =
             resolve_cli_target(&self.repo_root, &self.cwd, &mounts, target_query)?;
-        if norm_path.is_empty() && (exact || query_sel.is_some()) {
+        if (norm_path.is_empty() || is_bare_mount_root(&mounts, &norm_path))
+            && (exact || query_sel.is_some())
+        {
             return Err(ClaimLockError::invalid_target(
                 target_query,
                 "target path resolves to repository root",

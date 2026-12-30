@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -11,6 +11,7 @@ use super::paths::{
     ResolvedTargetPaths, normalize_and_validate_segments, normalize_cli_path_with_physical,
     resolve_directive_target_with_hops, resolve_target_for_extraction_with_cache,
 };
+use super::walk::list_git_changed_files;
 
 const MAX_REPO_ALIAS_LEN: usize = 64;
 
@@ -49,7 +50,10 @@ impl RepoMounts {
             })?;
             let env_key = alias_env_var_name(alias);
             let env_override = env_lookup(&env_key).filter(|v| !v.trim().is_empty());
-            let raw_path = env_override.as_deref().unwrap_or_else(|| entry.path());
+            let raw_path = env_override
+                .as_deref()
+                .unwrap_or_else(|| entry.path())
+                .trim();
             if raw_path.trim().is_empty() {
                 return Err(ClaimLockError::Config(format!(
                     "invalid [repos] entry '{alias}': path must not be empty"
@@ -236,6 +240,112 @@ pub(crate) fn resolve_target_for_extraction_with_mounts(
     Ok((resolved, canonical_root.to_path_buf()))
 }
 
+/// Returns `true` when `norm_path` refers to the root of a configured mount (`@alias` with no
+/// inner file path).
+pub(crate) fn is_bare_mount_root(mounts: &RepoMounts, norm_path: &str) -> bool {
+    !mounts.is_empty()
+        && split_repo_alias_path(norm_path)
+            .is_some_and(|(alias, inner)| inner.is_empty() && mounts.get(alias).is_some())
+}
+
+/// Resolves a logical path (either local `rel` or mounted `@alias/inner`) to its filesystem path
+/// under either `canonical_root` or the configured mount root.
+#[cfg(target_os = "macos")]
+pub(crate) fn resolve_mount_fs_path(
+    canonical_root: &Path,
+    mounts: &RepoMounts,
+    rel: &str,
+) -> PathBuf {
+    if !mounts.is_empty()
+        && let Some((alias, inner)) = split_repo_alias_path(rel)
+        && !inner.is_empty()
+        && let Some(MountedRepoState::Ready(mount_root)) = mounts.get(alias)
+    {
+        return mount_root.join(inner);
+    }
+    canonical_root.join(rel)
+}
+
+/// Probes an unquoted CLI target that starts with a configured `@alias/` prefix for existing
+/// filenames containing `#` inside a ready mounted repository (matching local `#`-probe rules).
+pub(crate) fn probe_existing_mount_target<'a>(
+    mounts: &RepoMounts,
+    raw: &'a str,
+    max_probes: usize,
+) -> Option<(String, Option<String>, Option<&'a str>)> {
+    if mounts.is_empty() {
+        return None;
+    }
+    let (alias, inner) = split_repo_alias_path(raw)?;
+    let MountedRepoState::Ready(mount_root) = mounts.get(alias)? else {
+        return None;
+    };
+    let probe = |cand: &str| -> Option<(String, Option<String>)> {
+        if cand.is_empty() {
+            return None;
+        }
+        let (norm, phys) = normalize_cli_path_with_physical(mount_root, mount_root, cand).ok()?;
+        if norm.is_empty() {
+            return None;
+        }
+        fs::symlink_metadata(mount_root.join(&norm))
+            .is_ok()
+            .then_some((
+                prefix_alias(alias, &norm),
+                phys.map(|p| prefix_alias(alias, &p)),
+            ))
+    };
+    if let Some((norm, phys)) = probe(inner) {
+        return Some((norm, phys, None));
+    }
+    for (hash_idx, _) in inner.rmatch_indices('#').take(max_probes) {
+        let path_part = &inner[..hash_idx];
+        let sel_part = &inner[hash_idx + 1..];
+        if let Some((norm, phys)) = probe(path_part) {
+            let selector = (!sel_part.is_empty()).then_some(sel_part);
+            return Some((norm, phys, selector));
+        }
+    }
+    None
+}
+
+fn is_missing_git_revision_error(err: &ClaimLockError) -> bool {
+    matches!(err, ClaimLockError::Git(msg) if msg.contains("git diff") && (
+        msg.contains("unknown revision")
+            || msg.contains("bad revision")
+            || msg.contains("ambiguous argument")
+            || msg.contains("Invalid symmetric difference")
+    ))
+}
+
+/// Collects git-changed files across every ready mounted repository whose mount directory lies
+/// inside a git working tree (including mounted subdirectories), prefixing paths with `@alias/`.
+pub(crate) fn collect_mount_git_changed_files(
+    mounts: &RepoMounts,
+    base_ref: Option<&str>,
+    changed: &mut BTreeSet<String>,
+) -> Result<(), ClaimLockError> {
+    for (alias, mount_root) in mounts.iter_ready() {
+        if !mount_root
+            .ancestors()
+            .any(|a| fs::symlink_metadata(a.join(".git")).is_ok())
+        {
+            continue;
+        }
+        let mount_changed = match list_git_changed_files(mount_root, base_ref) {
+            Ok(files) => files,
+            Err(err) if base_ref.is_some() && is_missing_git_revision_error(&err) => {
+                BTreeSet::new()
+            }
+            Err(err) => return Err(err),
+        };
+        for rel in mount_changed {
+            changed.insert(prefix_alias(alias, &rel));
+        }
+    }
+    Ok(())
+}
+
 /// Normalizes a CLI path or target path that references a configured `@alias` or `@alias/subpath`.
 /// Returns `None` when `raw` does not refer to a configured mount alias.
 pub(crate) fn normalize_cli_mount_path(
@@ -248,23 +358,34 @@ pub(crate) fn normalize_cli_mount_path(
     let (alias, inner) = split_repo_alias_path(raw)?;
     let state = mounts.get(alias)?;
     let trimmed_inner = inner.trim_end_matches(['/', '\\']);
-    if trimmed_inner.is_empty() {
+    if trimmed_inner.is_empty() || trimmed_inner == "." {
         return Some(Ok((format!("@{alias}"), None)));
     }
     Some(match state {
         MountedRepoState::Ready(mount_root) => {
             normalize_cli_path_with_physical(mount_root, mount_root, trimmed_inner).map(
                 |(rel, phys)| {
-                    (
-                        prefix_alias(alias, &rel),
-                        phys.map(|p| prefix_alias(alias, &p)),
-                    )
+                    if rel.is_empty() {
+                        (format!("@{alias}"), None)
+                    } else {
+                        (
+                            prefix_alias(alias, &rel),
+                            phys.map(|p| prefix_alias(alias, &p)),
+                        )
+                    }
                 },
             )
         }
         MountedRepoState::Missing(_) => {
-            normalize_and_validate_segments(trimmed_inner, PathValidationMode::DirectiveTarget)
-                .map(|parts| (prefix_alias(alias, &parts.join("/")), None))
+            normalize_and_validate_segments(trimmed_inner, PathValidationMode::DirectiveTarget).map(
+                |parts| {
+                    if parts.is_empty() {
+                        (format!("@{alias}"), None)
+                    } else {
+                        (prefix_alias(alias, &parts.join("/")), None)
+                    }
+                },
+            )
         }
     })
 }
