@@ -22,6 +22,7 @@
   <a href="#cli-commands">CLI</a> ·
   <a href="#ai-coding-agent-skills">AI Agent Skills</a> ·
   <a href="#pre-commit--ci">Pre-Commit &amp; CI</a> ·
+  <a href="#how-it-compares">How It Compares</a> ·
   <a href="#architecture--safety">Architecture</a>
 </p>
 
@@ -63,11 +64,64 @@ flowchart LR
 > [!IMPORTANT]
 > **Anti-rubber-stamp guard:** `claimlock lock` registers `UNLOCKED` bindings and prunes `ORPHAN` entries, but **never** overwrites `STALE` bindings. Drifted claims must be reviewed and explicitly accepted with `claimlock confirm` (which prints the confirmed diff).
 
+**Limitation:** ClaimLock does not know whether a sentence in your docs is factually true. It only tells you that the code or config slice you bound to that sentence has changed since it was last confirmed.
+
 ---
 
 ## Quick Start
 
 ### Install
+
+#### Prebuilt binaries (no Rust required)
+
+Download a release archive and verify its SHA-256 against `SHA256SUMS.txt` from [GitHub Releases](https://github.com/TheQmaks/ClaimLock/releases). Available targets: `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `aarch64-apple-darwin`, `x86_64-apple-darwin`, and `x86_64-pc-windows-msvc`.
+
+Linux / macOS:
+
+```bash
+VERSION="v0.3.0"
+# Pick one: x86_64-unknown-linux-musl | aarch64-unknown-linux-musl | aarch64-apple-darwin | x86_64-apple-darwin
+TARGET="x86_64-unknown-linux-musl"
+ARCHIVE="claimlock-${VERSION}-${TARGET}.tar.gz"
+BASE="https://github.com/TheQmaks/ClaimLock/releases/download/${VERSION}"
+
+curl -fsSLO "${BASE}/${ARCHIVE}"
+curl -fsSLO "${BASE}/SHA256SUMS.txt"
+
+# Verify checksum (Linux: sha256sum, macOS: shasum)
+if command -v sha256sum >/dev/null; then
+  grep -F "  ${ARCHIVE}" SHA256SUMS.txt | sha256sum -c -
+else
+  grep -F "  ${ARCHIVE}" SHA256SUMS.txt | shasum -a 256 -c -
+fi
+
+tar -xzf "${ARCHIVE}"
+mkdir -p ~/.local/bin
+install -m 0755 "claimlock-${VERSION}-${TARGET}/claimlock" ~/.local/bin/claimlock
+```
+
+Windows (PowerShell):
+
+```powershell
+$ErrorActionPreference = "Stop"
+$Version = "v0.3.0"
+$Archive = "claimlock-$Version-x86_64-pc-windows-msvc.zip"
+$Base = "https://github.com/TheQmaks/ClaimLock/releases/download/$Version"
+
+Invoke-WebRequest "$Base/$Archive" -OutFile $Archive
+Invoke-WebRequest "$Base/SHA256SUMS.txt" -OutFile SHA256SUMS.txt
+
+$Match = Select-String -Path SHA256SUMS.txt -Pattern "  $([regex]::Escape($Archive))$"
+if (-not $Match) { throw "Checksum entry not found for $Archive" }
+$Expected = $Match.Line.Split()[0].ToLower()
+$Actual = (Get-FileHash $Archive -Algorithm SHA256).Hash.ToLower()
+if ($Actual -ne $Expected) { throw "SHA256 mismatch: expected $Expected, got $Actual" }
+
+Expand-Archive $Archive -DestinationPath . -Force
+# Add .\claimlock-$Version-x86_64-pc-windows-msvc to PATH (or copy claimlock.exe to a directory on PATH)
+```
+
+#### Build from source (Cargo)
 
 ```bash
 # Install from GitHub (pinned release tag)
@@ -216,6 +270,8 @@ repos:
 
 ### GitHub Actions
 
+Download the pinned static Linux binary, verify its SHA-256 against `SHA256SUMS.txt`, and run `claimlock check --strict` without installing Rust:
+
 ```yaml
 name: ClaimLock
 on: [pull_request, push]
@@ -224,18 +280,38 @@ permissions:
 jobs:
   claimlock:
     runs-on: ubuntu-latest
+    env:
+      CLAIMLOCK_VERSION: v0.3.0
+      CLAIMLOCK_TARGET: x86_64-unknown-linux-musl
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: stable
       - name: Install claimlock
-        run: cargo install --locked --git https://github.com/TheQmaks/ClaimLock --tag v0.3.0
+        run: |
+          set -euo pipefail
+          ARCHIVE="claimlock-${CLAIMLOCK_VERSION}-${CLAIMLOCK_TARGET}.tar.gz"
+          BASE="https://github.com/TheQmaks/ClaimLock/releases/download/${CLAIMLOCK_VERSION}"
+          TMP="$(mktemp -d)"
+          curl -fsSL "${BASE}/${ARCHIVE}" -o "${TMP}/${ARCHIVE}"
+          curl -fsSL "${BASE}/SHA256SUMS.txt" -o "${TMP}/SHA256SUMS.txt"
+          (cd "${TMP}" && grep -F "  ${ARCHIVE}" SHA256SUMS.txt | sha256sum -c -)
+          tar -xzf "${TMP}/${ARCHIVE}" -C "${TMP}"
+          mkdir -p "${HOME}/.local/bin"
+          install -m 0755 "${TMP}/claimlock-${CLAIMLOCK_VERSION}-${CLAIMLOCK_TARGET}/claimlock" "${HOME}/.local/bin/claimlock"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
       - name: Check claims
         run: claimlock check --strict
 ```
+
+---
+
+## How It Compares
+
+Other tools tackle documentation drift from different angles:
+
+- **[docrot](https://github.com/dager23/docrot)** (Python) scans existing Markdown, reStructuredText, and agent context files with no manual markup. It uses `griffe` static analysis and git history to find symbols, file paths, relative links, and `make`/`tox`/`npm` targets that already broke (along with the commit that broke them), and also offers opt-in AST-normalized body anchors. **Where docrot is better:** in a Python repository where you want to find broken references across existing prose right away without annotating anything first. **Where ClaimLock differs:** ClaimLock only checks places you explicitly annotate, but covers six languages (Python, TypeScript/JS, Go, Rust, Java) plus JSON, YAML, TOML, XML, and `.env`, runs as a single static binary without Python or git history, lets you lock narrower slices (`exists`, `signature`, `value`, `deps`, `body`) instead of only whole bodies, and keeps `lock` separate from `confirm` so stale entries are never overwritten without reviewing the diff.
+- **[ctxops](https://github.com/yuxfeng275/ctxops)** (Node/TypeScript) automatically maps AI context files (`AGENTS.md`, `CLAUDE.md`, Cursor/Cline/Windsurf/Copilot rules) to code paths using directory conventions, content scans, and git co-change history, then reports PR-level drift, age-based staleness, and directory coverage (`ctx doctor`, `ctx status`). **Where ctxops is better:** when you want quick repo-wide mapping, freshness thresholds, and coverage tracking across AI context files without writing anchors by hand. **Where ClaimLock differs:** ClaimLock will not warn about unannotated files or undocumented directories; in return, it checks exact AST symbols and structured config keys offline (ignoring formatting, comments, and unrelated edits in the same file) and works inside cross-service source comments as well as Markdown.
 
 ---
 

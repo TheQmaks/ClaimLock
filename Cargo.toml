@@ -9,6 +9,7 @@ repository = "https://github.com/TheQmaks/ClaimLock"
 keywords = ["cli", "linter", "documentation", "ast", "lockfile"]
 categories = ["command-line-utilities", "development-tools"]
 rust-version = "1.88"
+exclude = ["docs/assets/", ".github/"]
 
 [[bin]]
 name = "claimlock"
