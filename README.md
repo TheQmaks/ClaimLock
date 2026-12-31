@@ -79,7 +79,7 @@ Download a release archive and verify its SHA-256 against `SHA256SUMS.txt` from 
 Linux / macOS:
 
 ```bash
-VERSION="v0.4.0"
+VERSION="v0.5.0"
 # Pick one: x86_64-unknown-linux-musl | aarch64-unknown-linux-musl | aarch64-apple-darwin | x86_64-apple-darwin
 TARGET="x86_64-unknown-linux-musl"
 ARCHIVE="claimlock-${VERSION}-${TARGET}.tar.gz"
@@ -104,7 +104,7 @@ Windows (PowerShell):
 
 ```powershell
 $ErrorActionPreference = "Stop"
-$Version = "v0.4.0"
+$Version = "v0.5.0"
 $Archive = "claimlock-$Version-x86_64-pc-windows-msvc.zip"
 $Base = "https://github.com/TheQmaks/ClaimLock/releases/download/$Version"
 
@@ -128,7 +128,7 @@ Expand-Archive $Archive -DestinationPath . -Force
 cargo install claimlock --locked
 
 # Or from GitHub (pinned release tag)
-cargo install --locked --git https://github.com/TheQmaks/ClaimLock --tag v0.4.0
+cargo install --locked --git https://github.com/TheQmaks/ClaimLock --tag v0.5.0
 
 # Or build from a local checkout
 cargo install --path . --locked
@@ -275,7 +275,7 @@ The bundled `.pre-commit-hooks.yaml` runs `claimlock-check` with `pass_filenames
 ```yaml
 repos:
   - repo: https://github.com/TheQmaks/ClaimLock
-    rev: v0.4.0
+    rev: v0.5.0
     hooks:
       - id: claimlock-check
 ```
@@ -293,7 +293,7 @@ jobs:
   claimlock:
     runs-on: ubuntu-latest
     env:
-      CLAIMLOCK_VERSION: v0.4.0
+      CLAIMLOCK_VERSION: v0.5.0
       CLAIMLOCK_TARGET: x86_64-unknown-linux-musl
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
