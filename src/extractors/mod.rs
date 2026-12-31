@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::config::{VerifiedDirCache, canonicalize_repo_root};
+use crate::config::{RepoMounts, VerifiedDirCache, canonicalize_repo_root};
 use crate::errors::ClaimLockError;
 use crate::extractors::languages::{LanguageId, language_for_path, parse_source};
 use crate::extractors::markdown_text::{
@@ -61,40 +61,7 @@ pub fn compute_sig(canonical: &str) -> String {
     hex
 }
 
-pub(crate) fn truncate_snapshot(text: &str, max_lines: usize, max_bytes: usize) -> (String, bool) {
-    if max_lines == 0 {
-        return (String::new(), true);
-    }
-    let scan_end = text.len().min(max_bytes.saturating_add(1));
-    let mut truncated = false;
-    let mut end = text.len();
-    if let Some(nl_pos) =
-        memchr::memchr_iter(b'\n', &text.as_bytes()[..scan_end]).nth(max_lines - 1)
-    {
-        truncated = true;
-        end = nl_pos;
-    }
-
-    if end > max_bytes {
-        truncated = true;
-        let mut cut = max_bytes;
-        while cut > 0 && !text.is_char_boundary(cut) {
-            cut -= 1;
-        }
-        if text.as_bytes().get(cut) != Some(&b'\n')
-            && let Some(last_nl) = text[..cut].rfind('\n')
-            && !text[..last_nl].trim().is_empty()
-        {
-            cut = last_nl;
-            if cut > 0 && text.as_bytes()[cut - 1] == b'\r' {
-                cut -= 1;
-            }
-        }
-        end = cut;
-    }
-
-    (text[..end].to_owned(), truncated)
-}
+pub(crate) use self::io::truncate_snapshot;
 
 fn finish_evidence(canonical: String, snap: Option<(String, bool)>) -> EvidenceResult {
     let sig = compute_sig(&canonical);
@@ -360,11 +327,17 @@ impl ExtractorRegistry {
         slice_kind: SliceKind,
     ) -> Result<EvidenceResult, ClaimLockError> {
         let canon_root = self.canonical_root(repo_root)?;
-        let resolved =
-            resolve_extract_target(&canon_root, rel_path, selector, Some(&self.dir_cache))?;
+        let no_mounts = RepoMounts::default();
+        let (resolved, effective_root) = resolve_extract_target(
+            &canon_root,
+            &no_mounts,
+            rel_path,
+            selector,
+            Some(&self.dir_cache),
+        )?;
         self.extract_resolved_with(
             ResolvedTarget {
-                canon_root: &canon_root,
+                canon_root: &effective_root,
                 norm_rel: &resolved.rel_posix,
                 file_path: &resolved.resolved_path,
                 selector,
@@ -378,15 +351,17 @@ impl ExtractorRegistry {
     pub(crate) fn extract_with_verified_root(
         &mut self,
         canonical_root: &Path,
+        mounts: &RepoMounts,
         dir_cache: &VerifiedDirCache,
         rel_path: &str,
         selector: Option<&str>,
         slice_kind: SliceKind,
     ) -> Result<CompactEvidence, ClaimLockError> {
-        let resolved = resolve_extract_target(canonical_root, rel_path, selector, Some(dir_cache))?;
+        let (resolved, effective_root) =
+            resolve_extract_target(canonical_root, mounts, rel_path, selector, Some(dir_cache))?;
         self.extract_resolved_with(
             ResolvedTarget {
-                canon_root: canonical_root,
+                canon_root: &effective_root,
                 norm_rel: &resolved.rel_posix,
                 file_path: &resolved.resolved_path,
                 selector,
@@ -459,26 +434,28 @@ type TargetExtractResult = Result<CompactEvidence, (IssueKind, String)>;
 /// sharing the parsed AST, symbol index, and import table across every query on that file.
 pub(crate) fn extract_many_for_target_file(
     canonical_root: &Path,
+    mounts: &RepoMounts,
     rel_path: &str,
     queries: &[TargetQuery],
     max_file_bytes: usize,
     dir_cache: &VerifiedDirCache,
 ) -> Vec<(TargetExtractKey, TargetExtractResult)> {
-    let resolved = match resolve_extract_target(canonical_root, rel_path, None, Some(dir_cache)) {
-        Ok(r) => r,
-        Err(err) => {
-            let mapped = err.into_target_issue();
-            return queries
-                .iter()
-                .map(|(sel, slice)| {
-                    (
-                        (rel_path.to_owned(), sel.clone(), *slice),
-                        Err(mapped.clone()),
-                    )
-                })
-                .collect();
-        }
-    };
+    let resolved =
+        match resolve_extract_target(canonical_root, mounts, rel_path, None, Some(dir_cache)) {
+            Ok((r, _)) => r,
+            Err(err) => {
+                let mapped = err.into_target_issue();
+                return queries
+                    .iter()
+                    .map(|(sel, slice)| {
+                        (
+                            (rel_path.to_owned(), sel.clone(), *slice),
+                            Err(mapped.clone()),
+                        )
+                    })
+                    .collect();
+            }
+        };
     let (norm_rel, file_path) = (resolved.rel_posix, resolved.resolved_path);
 
     let kind = classify_target(&norm_rel);

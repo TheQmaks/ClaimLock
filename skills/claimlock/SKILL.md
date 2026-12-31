@@ -38,11 +38,12 @@ Pick the **smallest slice** that proves the claim (minimizes false positives):
 | `body` | Exact normalized implementation, config subtree, or Markdown section (default otherwise). |
 
 Selector tips:
+- **Multi-repo mounts (`[repos]`):** Configure sibling/submodule repositories in `.claimlock.toml` (`[repos] api = "../api-repo"`) and reference targets with `@alias/path#selector` (override paths in CI via `CLAIMLOCK_REPO_<ALIAS>`).
 - **Targeted dependency checks:** Prefer `[dep="pkg"]` / `[dep~="regex"]` (`file.rs#[dep="pubgrub"] (exists)`, `file.py#[dep="starlette.responses"] (deps)`, `file.rs#run[dep="dotenvy"] (exists)`) over whole-file `(deps)` when asserting a specific dependency so unrelated import churn never triggers false positives.
-- **Python parameter defaults:** Bind individual parameters via `#func.param` / `#Class.method.param` (`app.py#FastAPI.__init__.docs_url (value)`) instead of locking a huge multi-parameter `(signature)`.
+- **Parameter & member selectors:** Bind individual parameters or fields directly instead of locking large signatures: Python (`app.py#FastAPI.__init__.docs_url (value)`), TS/JS including destructured defaults (`format.ts#formatPath.separator (value)`, `client.ts#Client.request.timeout (value)`), Rust struct fields & enum variants (`cfg.rs#Config.timeout_ms (signature)`, `status.rs#Status::Ok (value)`), and Go struct fields (`server.go#Config.Timeout (signature)`).
 - **Rust `::` & trait impls:** Use `.` or `::` (`EnvVars::API_URL`, `ImplName::FromStr::from_str`), or bare `#Type.method` / `#Type::method` when only one trait impl defines the method.
 - **YAML / TOML / JSON / XML lists & dotted keys:** Prefer stable predicates (`steps[id="coverage-html"].with.path`, `steps[name="Set up Bun"].uses`, `dependency[artifactId="junit"].version`, `dependency-groups.dev[~="^prek\\b"]`) over positional `[0]` indices so inserting/reordering list items never causes false positives. XML/Maven dotted keys work both unquoted (`pom.xml#project.properties.maven.compiler.release`) and bracketed (`["maven.compiler.release"]`).
-- **JS/TS default exports:** Bind `export default ...` (including anonymous functions/classes, config calls like `defineConfig(...)`, and `export { ... as default }`) via `#default` (e.g., `frontend/vite.config.ts#default (body)`).
+- **JS/TS default & barrel re-exports:** Bind `export default ...` via `#default` (`frontend/vite.config.ts#default (body)`), and named/aliased/namespace re-exports (`export type { A as B } from './mod'`, `export * as Ns from './mod'`) directly by exported name (`index.ts#B (signature)` or `(deps)`).
 - **Java overloads / field-method collisions:** Disambiguate with parameter types (`Gson.fromJson(Reader, Type)`, `Gson.excluder()`) or use `(exists)` on the bare name when only symbol presence matters.
 
 Then register the new anchor in `claimlock.lock`:

@@ -503,8 +503,10 @@ fn test_extract_many_for_target_file_batches_queries_and_fans_out_invalid_path_e
     ];
 
     // Act
+    let no_mounts = RepoMounts::default();
     let batch = extract_many_for_target_file(
         &canon_root,
+        &no_mounts,
         "app.py",
         &valid_queries,
         DEFAULT_MAX_FILE_BYTES,
@@ -512,6 +514,7 @@ fn test_extract_many_for_target_file_batches_queries_and_fans_out_invalid_path_e
     );
     let escaped = extract_many_for_target_file(
         &canon_root,
+        &no_mounts,
         "../escape.py",
         &escape_queries,
         DEFAULT_MAX_FILE_BYTES,
@@ -588,6 +591,7 @@ fn test_cached_error_reused_across_queries_on_same_broken_file() {
     // Act: batch extraction loads once, caches CachedFile::Error, and reuses it on subsequent queries
     let batch = extract_many_for_target_file(
         &canon_root,
+        &RepoMounts::default(),
         "broken.json",
         &batch_queries,
         DEFAULT_MAX_FILE_BYTES,
@@ -808,8 +812,10 @@ fn test_whole_file_code_signature_and_value_rejected_pre_io_without_caching() {
     assert_eq!(reg.cached_bytes, 0);
 
     // Act: batch extract_many_for_target_file rejects pre-I/O while preserving Broken for Body
+    let no_mounts = RepoMounts::default();
     let missing_batch = extract_many_for_target_file(
         &canon_root,
+        &no_mounts,
         "missing.rs",
         &[
             (None, SliceKind::Signature),
@@ -821,6 +827,7 @@ fn test_whole_file_code_signature_and_value_rejected_pre_io_without_caching() {
     );
     let syntax_batch = extract_many_for_target_file(
         &canon_root,
+        &no_mounts,
         "syntax_err.rs",
         &[
             (None, SliceKind::Value),
@@ -866,9 +873,11 @@ fn test_extract_with_verified_root_reuses_caller_caches_and_shares_file_cache() 
     let mut reg = ExtractorRegistry::new();
 
     // Act: pre-I/O unsupported slice still bypasses cache; valid extraction populates file_cache
+    let no_mounts = RepoMounts::default();
     let unsupported = reg
         .extract_with_verified_root(
             &canon_root,
+            &no_mounts,
             &dir_cache,
             "pkg/missing.rs",
             None,
@@ -878,6 +887,7 @@ fn test_extract_with_verified_root_reuses_caller_caches_and_shares_file_cache() 
     let first = reg
         .extract_with_verified_root(
             &canon_root,
+            &no_mounts,
             &dir_cache,
             "pkg/app.py",
             Some("A"),
@@ -888,6 +898,7 @@ fn test_extract_with_verified_root_reuses_caller_caches_and_shares_file_cache() 
     let second = reg
         .extract_with_verified_root(
             &canon_root,
+            &no_mounts,
             &dir_cache,
             "pkg/app.py",
             Some("B"),

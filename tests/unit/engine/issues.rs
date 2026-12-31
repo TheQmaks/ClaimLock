@@ -292,7 +292,14 @@ fn test_collect_oversized_source_errors_with_and_without_target_filter() {
     for b in [&b_a, &b_b, &b_live, &b_small] {
         lockfile.insert_binding(b.key(), b.clone());
     }
-    let snap = RepoSnapshot::load_with_loaded_meta(dir.path(), cfg, lockfile, None).unwrap();
+    let snap = RepoSnapshot::load_with_loaded_meta(
+        dir.path(),
+        cfg,
+        lockfile,
+        crate::config::RepoMounts::default(),
+        None,
+    )
+    .unwrap();
     let live_keys = HashSet::from([b_live.key()]);
     let expected_detail = "source file exceeds scan.max_file_bytes (32 bytes); increase limit in .claimlock.toml or exclude it";
     let expected_a = CheckIssue {
@@ -361,11 +368,19 @@ fn test_collect_missing_lockfile_issues_distinguishes_orphan_oversized_and_scope
     for b in [&b_live, &b_orphan, &b_oversized, &b_outside] {
         lockfile.insert_binding(b.key(), b.clone());
     }
-    let snap = RepoSnapshot::load_with_loaded_meta(dir.path(), cfg, lockfile, None).unwrap();
+    let snap = RepoSnapshot::load_with_loaded_meta(
+        dir.path(),
+        cfg,
+        lockfile,
+        crate::config::RepoMounts::default(),
+        None,
+    )
+    .unwrap();
     let live_keys = HashSet::from([b_live.key()]);
     let scope = CheckScope::build(
         dir.path(),
         dir.path(),
+        &crate::config::RepoMounts::default(),
         &CheckOptions {
             paths: vec!["src/target.py".to_owned()],
             ..CheckOptions::default()

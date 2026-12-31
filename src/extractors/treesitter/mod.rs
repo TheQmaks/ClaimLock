@@ -22,6 +22,7 @@ mod local_scopes_js_multi;
 mod local_scopes_py;
 mod local_scopes_py_class;
 mod local_scopes_py_class_stmts;
+mod member_lookup;
 mod noise;
 mod normalize;
 mod normalize_delim;
@@ -60,6 +61,7 @@ use self::dep_filter::{
 };
 use self::deps::extract_symbol_deps;
 use self::java_overloads::{JavaOverloadMatcher, split_java_overload_params};
+use self::member_lookup::resolve_lazy_member_candidates;
 use self::normalize::{
     normalize_cst_budgeted, normalize_symbol_cst_cached, normalize_value_cst_cached,
 };
@@ -232,11 +234,19 @@ fn cached_symbol_has_syntax_error(
     parsed: &ParsedSource,
     m: &CachedSymbolMatch,
     primary: Node<'_>,
+    is_indexed: bool,
 ) -> bool {
     let root = parsed.root_node();
     if !root.has_error() {
         return false;
     }
+    let prefixes_have_error = if is_indexed {
+        parsed.prefix_slice_has_error(m.outer_prefix_slice_key(), m.outer_prefix_locators())
+            || parsed.prefix_slice_has_error(m.prefix_slice_key(), m.prefix_locators())
+    } else {
+        locators_have_error(root, m.outer_prefix_locators())
+            || locators_have_error(root, m.prefix_locators())
+    };
     primary.has_error()
         || m.go_type_locator()
             .and_then(|loc| loc.resolve(root))
@@ -247,8 +257,7 @@ fn cached_symbol_has_syntax_error(
         || m.ts_enum_base_locator()
             .and_then(|loc| loc.resolve(root))
             .is_some_and(|n| n.has_error())
-        || parsed.prefix_slice_has_error(m.outer_prefix_slice_key(), m.outer_prefix_locators())
-        || parsed.prefix_slice_has_error(m.prefix_slice_key(), m.prefix_locators())
+        || prefixes_have_error
         || locators_have_error(root, m.inline_prefix_locators())
 }
 
@@ -338,6 +347,10 @@ fn lookup_symbol_candidates<'tree>(
             return Ok((SymbolCandidates::Owned(param_matches), None));
         }
     }
+    let lazy_matches = resolve_lazy_member_candidates(parsed, index, selector);
+    if !lazy_matches.is_empty() {
+        return Ok((SymbolCandidates::Owned(lazy_matches), None));
+    }
     let detail = if parsed.root_node().has_error() {
         format!("symbol '{selector}' not found (target file contains syntax errors)")
     } else {
@@ -355,6 +368,7 @@ pub(super) fn resolve_symbol_matches<'tree>(
     let root = parsed.root_node();
     let (cached_matches, java_qualified_filter) =
         lookup_symbol_candidates(parsed, selector, slice_kind, target_label)?;
+    let is_indexed = matches!(cached_matches, SymbolCandidates::Borrowed(_));
 
     let mut first_match: Option<(&CachedSymbolMatch, Node<'tree>)> = None;
     let mut match_count = 0usize;
@@ -370,7 +384,9 @@ pub(super) fn resolve_symbol_matches<'tree>(
             continue;
         }
         match_count += 1;
-        if slice_kind == SliceKind::Exists && cached_symbol_has_syntax_error(parsed, m, primary) {
+        if slice_kind == SliceKind::Exists
+            && cached_symbol_has_syntax_error(parsed, m, primary, is_indexed)
+        {
             return Err(ClaimLockError::broken_target(
                 target_label,
                 format!("syntax error inside target symbol '{selector}'"),
@@ -409,13 +425,15 @@ pub(super) fn resolve_symbol_matches<'tree>(
     if slice_kind == SliceKind::Exists {
         return Ok(SymbolLookup::Exists);
     }
-    if cached_symbol_has_syntax_error(parsed, winner, primary) {
+    if cached_symbol_has_syntax_error(parsed, winner, primary, is_indexed) {
         return Err(ClaimLockError::broken_target(
             target_label,
             format!("syntax error inside target symbol '{selector}'"),
         ));
     }
-    parsed.check_cached_shared_subtree_fanout(winner, slice_kind, target_label)?;
+    if is_indexed {
+        parsed.check_cached_shared_subtree_fanout(winner, slice_kind, target_label)?;
+    }
     let resolved = if slice_kind == SliceKind::Value {
         winner.resolve_without_prefixes(root)
     } else {

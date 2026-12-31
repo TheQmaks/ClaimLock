@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use crate::config::resolve_directive_target_with_hops;
+use crate::config::resolve_directive_target_with_mounts;
 use crate::lockfile::Lockfile;
 use crate::models::{
     Binding, BindingKey, CheckIssue, Directive, DirectiveErrorItem, IssueKind, SliceKind,
@@ -23,8 +23,9 @@ pub(super) fn collect_missing_lockfile_issues(
         }
         let (target_path, _) = split_target(&binding.target);
         let in_scope = scope.matches_union(&binding.source, &target_path, None, &[]) || {
-            match resolve_directive_target_with_hops(
+            match resolve_directive_target_with_mounts(
                 snap.evidence.canonical_root(),
+                snap.evidence.mounts(),
                 &target_path,
                 Some(snap.evidence.dir_cache()),
             ) {
@@ -94,8 +95,9 @@ pub(super) fn collect_oversized_source_errors(
             && !tf.matches(&binding.target, None)
         {
             let (t_path, t_sel) = split_target(&binding.target);
-            let phys_target = resolve_directive_target_with_hops(
+            let phys_target = resolve_directive_target_with_mounts(
                 snap.evidence.canonical_root(),
+                snap.evidence.mounts(),
                 &t_path,
                 Some(snap.evidence.dir_cache()),
             )

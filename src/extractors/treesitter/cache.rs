@@ -75,8 +75,8 @@ pub(super) enum TreeMemoKey {
         go_iota_index: Option<usize>,
         ts_enum_base_node_id: Option<usize>,
         ts_enum_offset: Option<usize>,
-        prefix_slice_keys: [(usize, usize); 2],
-        inline_prefix_slice_key: (usize, usize),
+        prefix_node_ids: Vec<usize>,
+        inline_prefix_node_ids: Vec<usize>,
         slice_kind: SliceKind,
     },
 }
@@ -108,14 +108,15 @@ impl TreeMemoKey {
             && sym.node.child_by_field_name("value").is_none())
         .then_some(sym.value_node.map(|n| n.id()))
         .flatten();
-        let (go_iota_index, ts_enum_offset, inline_prefix_slice_key) =
+        let prefix_node_ids: Vec<usize> = sym.prefix_nodes.iter().map(Node::id).collect();
+        let (go_iota_index, ts_enum_offset, inline_prefix_node_ids) =
             if slice_kind == SliceKind::Deps {
-                (None, None, (0, 0))
+                (None, None, Vec::new())
             } else {
                 (
                     sym.go_iota_index,
                     sym.ts_enum_offset,
-                    sym.inline_prefix_slice_key,
+                    sym.inline_prefix_nodes.iter().map(Node::id).collect(),
                 )
             };
         Some(Self::Symbol {
@@ -125,8 +126,8 @@ impl TreeMemoKey {
             go_iota_index,
             ts_enum_base_node_id: sym.ts_enum_base_node.map(|n| n.id()),
             ts_enum_offset,
-            prefix_slice_keys: sym.prefix_slice_keys,
-            inline_prefix_slice_key,
+            prefix_node_ids,
+            inline_prefix_node_ids,
             slice_kind,
         })
     }

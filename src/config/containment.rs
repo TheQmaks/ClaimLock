@@ -175,7 +175,7 @@ fn find_cached_prefix_state(
             st.steps = mid;
             best = Some((st, mid));
             lo = mid + 1;
-        } else if let Some(entry) = cache.get_dir_prefix(&candidate) {
+        } else if let Some(entry) = cache.get_dir_prefix(canonical_root, &candidate) {
             match entry {
                 Ok(cached) => {
                     best = Some((WalkState::from_cached(cached), mid));
@@ -268,6 +268,7 @@ pub(super) fn verify_containment_hop_by_hop_with_hops(
             {
                 let logical = build_logical_prefix(canonical_root, &parts[..=idx]);
                 cache.insert_dir_prefix(
+                    canonical_root,
                     logical,
                     idx + 1,
                     Err((detail.clone(), state.symlink_hops.clone())),
@@ -286,7 +287,7 @@ pub(super) fn verify_containment_hop_by_hop_with_hops(
             && should_cache_prefix
         {
             let logical = build_logical_prefix(canonical_root, &parts[..=idx]);
-            cache.insert_dir_prefix(logical, idx + 1, Ok(state.to_cached()));
+            cache.insert_dir_prefix(canonical_root, logical, idx + 1, Ok(state.to_cached()));
         }
     }
     if (!ctx.allow_repo_root && state.cur == ctx.canonical_root)

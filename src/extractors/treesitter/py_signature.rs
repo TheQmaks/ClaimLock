@@ -275,6 +275,31 @@ pub(super) fn build_py_union_tokens(
     Ok(Some(out))
 }
 
+/// Returns `true` when `child` is a Python private method (`_helper` or name-mangled `__priv`,
+/// including decorated wrappers), while keeping public methods and dunder protocols (`__init__`,
+/// `__post_init__`, `__aenter__`, etc.).
+pub(super) fn is_python_private_class_method(child: Node<'_>, src: &[u8]) -> bool {
+    let def_node = if child.kind() == "decorated_definition" {
+        match child.child_by_field_name("definition") {
+            Some(def) => def,
+            None => return false,
+        }
+    } else {
+        child
+    };
+    if def_node.kind() != "function_definition" {
+        return false;
+    }
+    let Some(name_node) = def_node.child_by_field_name("name") else {
+        return false;
+    };
+    let name = node_text(name_node, src).trim();
+    if !name.starts_with('_') {
+        return false;
+    }
+    !(name.len() >= 4 && name.starts_with("__") && name.ends_with("__"))
+}
+
 /// Resolves a Python function/method parameter selector (`fn.param` or `Cls.method.param`)
 /// on demand without bloating the file-wide symbol index.
 pub(super) fn resolve_python_param_candidates(

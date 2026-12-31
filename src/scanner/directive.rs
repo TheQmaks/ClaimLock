@@ -1,6 +1,8 @@
 use std::path::Path;
 
-use crate::config::{ResolvedTargetPaths, VerifiedDirCache, resolve_directive_target_with_hops};
+use crate::config::{
+    RepoMounts, ResolvedTargetPaths, VerifiedDirCache, resolve_directive_target_with_mounts,
+};
 use crate::errors::{ClaimLockError, truncate_error_target};
 use crate::extractors::default_slice_for;
 use crate::models::{Directive, DirectiveErrorItem, IssueKind, SliceKind};
@@ -33,9 +35,30 @@ fn attach_target_res(
     item
 }
 
+#[cfg(test)]
 pub(super) fn parse_directive_body_with_root(
     body: &str,
     canonical_root: &Path,
+    source: &str,
+    line: usize,
+    claim_text: String,
+    dir_cache: Option<&VerifiedDirCache>,
+) -> Result<Directive, Box<DirectiveErrorItem>> {
+    parse_directive_body_with_mounts(
+        body,
+        canonical_root,
+        &RepoMounts::default(),
+        source,
+        line,
+        claim_text,
+        dir_cache,
+    )
+}
+
+pub(super) fn parse_directive_body_with_mounts(
+    body: &str,
+    canonical_root: &Path,
+    mounts: &RepoMounts,
     source: &str,
     line: usize,
     claim_text: String,
@@ -65,7 +88,7 @@ pub(super) fn parse_directive_body_with_root(
             let mut item = mk_invalid(trimmed, &detail, claim_text);
             if let Some(path) = parsed_path.filter(|p| !p.is_empty()) {
                 let target_res =
-                    resolve_directive_target_with_hops(canonical_root, &path, dir_cache);
+                    resolve_directive_target_with_mounts(canonical_root, mounts, &path, dir_cache);
                 item = attach_target_res(item, &target_res);
             }
             return Err(item);
@@ -78,7 +101,8 @@ pub(super) fn parse_directive_body_with_root(
             claim_text,
         ));
     }
-    let target_res = resolve_directive_target_with_hops(canonical_root, &raw_path, dir_cache);
+    let target_res =
+        resolve_directive_target_with_mounts(canonical_root, mounts, &raw_path, dir_cache);
     if selector.as_deref() == Some("") {
         return Err(attach_target_res(
             mk_invalid(

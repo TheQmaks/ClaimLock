@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
@@ -381,6 +382,28 @@ impl Default for CheckConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum RepoMountEntry {
+    Path(String),
+    Detailed(RepoMountConfig),
+}
+
+impl RepoMountEntry {
+    pub(crate) fn path(&self) -> &str {
+        match self {
+            Self::Path(p) => p.as_str(),
+            Self::Detailed(cfg) => cfg.path.as_str(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RepoMountConfig {
+    pub(crate) path: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Config {
@@ -388,6 +411,8 @@ pub(crate) struct Config {
     pub(crate) scan: ScanConfig,
     #[serde(default)]
     pub(crate) check: CheckConfig,
+    #[serde(default)]
+    pub(crate) repos: BTreeMap<String, RepoMountEntry>,
 }
 
 fn default_include() -> Vec<String> {

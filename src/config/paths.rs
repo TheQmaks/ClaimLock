@@ -274,7 +274,7 @@ pub(crate) fn resolve_walked_repo_path_with_meta(
     )
 }
 
-fn normalize_and_validate_segments(
+pub(super) fn normalize_and_validate_segments(
     raw_path: &str,
     mode: PathValidationMode,
 ) -> Result<Vec<String>, ClaimLockError> {

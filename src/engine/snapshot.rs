@@ -4,13 +4,13 @@ use std::path::{Path, PathBuf};
 use rayon::prelude::*;
 
 use crate::config::{
-    VerifiedDirCache, canonicalize_repo_root, list_repo_files_scoped, load_config,
+    RepoMounts, VerifiedDirCache, canonicalize_repo_root, list_repo_files_scoped, load_config,
 };
 use crate::errors::ClaimLockError;
 use crate::extractors::{ExtractorRegistry, TargetQuery, extract_many_for_target_file};
 use crate::lockfile::{Lockfile, load_lockfile};
 use crate::models::{BindingKey, BindingStatus, Config, Directive, IssueKind, SliceKind};
-use crate::scanner::{ScanResult, scan_repo_with_limit_and_cache};
+use crate::scanner::{ScanResult, scan_repo_with_mounts_and_cache};
 
 pub(super) use crate::models::CompactEvidence as CachedEvidence;
 
@@ -31,37 +31,46 @@ impl RepoSnapshot {
         Self::load_scoped(repo_root, None)
     }
 
-    pub(super) fn load_scoped(
-        repo_root: &Path,
-        scope_paths: Option<&[String]>,
-    ) -> Result<Self, ClaimLockError> {
-        let config = load_config(repo_root)?;
-        let lockfile = load_lockfile(repo_root)?;
-        Self::load_with_loaded_meta(repo_root, config, lockfile, scope_paths)
-    }
-
     pub(super) fn load_with_loaded_meta(
         repo_root: &Path,
         config: Config,
         lockfile: Lockfile,
+        mounts: RepoMounts,
         scope_paths: Option<&[String]>,
     ) -> Result<Self, ClaimLockError> {
         let canonical_root = canonicalize_repo_root(repo_root)?;
         let files = list_repo_files_scoped(&canonical_root, &config, scope_paths)?;
         let dir_cache = VerifiedDirCache::new();
-        let scan = scan_repo_with_limit_and_cache(
+        let scan = scan_repo_with_mounts_and_cache(
             &canonical_root,
+            &mounts,
             &files,
             config.scan.max_file_bytes,
             &dir_cache,
         )?;
-        let evidence = EvidenceCache::new(config.scan.max_file_bytes, canonical_root, dir_cache);
+        let evidence = EvidenceCache::new(
+            config.scan.max_file_bytes,
+            canonical_root,
+            mounts,
+            dir_cache,
+        );
         Ok(Self {
             config,
             lockfile,
             scan,
             evidence,
         })
+    }
+
+    pub(super) fn load_scoped(
+        repo_root: &Path,
+        scope_paths: Option<&[String]>,
+    ) -> Result<Self, ClaimLockError> {
+        let config = load_config(repo_root)?;
+        let lockfile = load_lockfile(repo_root)?;
+        let canonical_root = canonicalize_repo_root(repo_root)?;
+        let mounts = RepoMounts::from_config(&canonical_root, &config)?;
+        Self::load_with_loaded_meta(repo_root, config, lockfile, mounts, scope_paths)
     }
 
     pub(super) fn live_keys(&self) -> HashSet<BindingKey> {
@@ -72,16 +81,23 @@ impl RepoSnapshot {
 pub(super) struct EvidenceCache {
     max_file_bytes: usize,
     canonical_root: PathBuf,
+    mounts: RepoMounts,
     dir_cache: VerifiedDirCache,
     registry: ExtractorRegistry,
     results: HashMap<CacheKey, CachedExtract>,
 }
 
 impl EvidenceCache {
-    fn new(max_file_bytes: usize, canonical_root: PathBuf, dir_cache: VerifiedDirCache) -> Self {
+    fn new(
+        max_file_bytes: usize,
+        canonical_root: PathBuf,
+        mounts: RepoMounts,
+        dir_cache: VerifiedDirCache,
+    ) -> Self {
         Self {
             max_file_bytes,
             canonical_root,
+            mounts,
             dir_cache,
             registry: ExtractorRegistry::with_max_file_bytes(max_file_bytes),
             results: HashMap::new(),
@@ -90,6 +106,10 @@ impl EvidenceCache {
 
     pub(super) fn canonical_root(&self) -> &Path {
         &self.canonical_root
+    }
+
+    pub(super) const fn mounts(&self) -> &RepoMounts {
+        &self.mounts
     }
 
     pub(super) const fn dir_cache(&self) -> &VerifiedDirCache {
@@ -116,6 +136,7 @@ impl EvidenceCache {
             .map(|(path, set)| (path, set.into_iter().collect()))
             .collect();
         let canonical_root = &self.canonical_root;
+        let mounts = &self.mounts;
         let dir_cache = &self.dir_cache;
         let max_file_bytes = self.max_file_bytes;
 
@@ -124,6 +145,7 @@ impl EvidenceCache {
             .map(|(rel_path, queries)| {
                 extract_many_for_target_file(
                     canonical_root,
+                    mounts,
                     rel_path,
                     queries,
                     max_file_bytes,
@@ -148,6 +170,7 @@ impl EvidenceCache {
             self.registry
                 .extract_with_verified_root(
                     &self.canonical_root,
+                    &self.mounts,
                     &self.dir_cache,
                     &dir.target_path,
                     dir.selector.as_deref(),

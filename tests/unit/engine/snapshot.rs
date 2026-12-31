@@ -28,6 +28,7 @@ fn new_cache(repo_root: &Path) -> EvidenceCache {
     EvidenceCache::new(
         DEFAULT_MAX_FILE_BYTES,
         canonical_root,
+        RepoMounts::default(),
         VerifiedDirCache::new(),
     )
 }

@@ -12,11 +12,11 @@ mod tests;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::config::load_config;
+use crate::config::{RepoMounts, canonicalize_repo_root, is_bare_mount_root, load_config};
 use crate::errors::ClaimLockError;
 use crate::lockfile::{LOCKFILE_NAME, Lockfile, load_lockfile, save_lockfile};
 use crate::models::{
-    Binding, BindingKey, BindingStatus, CheckIssue, Directive, IssueKind, RefMatch,
+    Binding, BindingKey, BindingStatus, CheckIssue, Config, Directive, IssueKind, RefMatch,
 };
 
 use self::diff::compute_stale_diff;
@@ -68,6 +68,14 @@ impl ClaimLockEngine {
         &self.cwd
     }
 
+    fn load_repo_meta(&self) -> Result<(Config, Lockfile, RepoMounts), ClaimLockError> {
+        let config = load_config(&self.repo_root)?;
+        let lockfile = load_lockfile(&self.repo_root)?;
+        let canonical_root = canonicalize_repo_root(&self.repo_root)?;
+        let mounts = RepoMounts::from_config(&canonical_root, &config)?;
+        Ok((config, lockfile, mounts))
+    }
+
     /// Verifies live directives against `claimlock.lock` within the requested scope and policy.
     pub fn check(&self, opts: &CheckOptions) -> Result<CheckReport, ClaimLockError> {
         if opts.changed_only && opts.base_ref.is_some() {
@@ -83,9 +91,8 @@ impl ClaimLockEngine {
                     .to_owned(),
             ));
         }
-        let scope = CheckScope::build(&self.repo_root, &self.cwd, opts)?;
-        let config = load_config(&self.repo_root)?;
-        let lockfile = load_lockfile(&self.repo_root)?;
+        let (config, lockfile, mounts) = self.load_repo_meta()?;
+        let scope = CheckScope::build(&self.repo_root, &self.cwd, &mounts, opts)?;
         let fail_orphan = opts.strict || opts.fail_on_orphan.unwrap_or(config.check.fail_on_orphan);
         let fail_unlocked = opts.strict
             || opts
@@ -96,6 +103,7 @@ impl ClaimLockEngine {
             &self.repo_root,
             config,
             lockfile,
+            mounts,
             scan_scope.as_deref(),
         )?;
 
@@ -246,13 +254,22 @@ impl ClaimLockEngine {
             }
             ConfirmScope::All => None,
         };
+        let (config, lockfile, mounts) = self.load_repo_meta()?;
         let normalized_target = match opts.target.as_deref() {
-            Some(t) => Some(normalize_target_arg(&self.repo_root, &self.cwd, t)?),
+            Some(t) => Some(normalize_target_arg(
+                &self.repo_root,
+                &self.cwd,
+                &mounts,
+                t,
+            )?),
             None => None,
         };
 
-        let mut snap = RepoSnapshot::load_scoped(
+        let mut snap = RepoSnapshot::load_with_loaded_meta(
             &self.repo_root,
+            config,
+            lockfile,
+            mounts,
             source_scope.as_ref().map(PathScope::as_slice),
         )?;
         let live_keys = snap.live_keys();
@@ -265,33 +282,12 @@ impl ClaimLockEngine {
             &mut errors,
         );
 
-        let candidates: Vec<(&Directive, BindingKey)> = snap
-            .scan
-            .directives
-            .iter()
-            .filter_map(|dir| {
-                if !matches_optional_scope(&dir.source, source_scope.as_ref()) {
-                    return None;
-                }
-                let target = dir.target();
-                if normalized_target.as_ref().is_some_and(|tf| {
-                    let resolved = dir.resolved_target();
-                    !tf.matches(&target, resolved.as_deref())
-                }) {
-                    return None;
-                }
-                let key = BindingKey {
-                    source: dir.source.clone(),
-                    target,
-                    slice: dir.slice,
-                    id: dir.id.clone(),
-                };
-                snap.lockfile
-                    .bindings()
-                    .contains_key(&key)
-                    .then_some((dir, key))
-            })
-            .collect();
+        let candidates = collect_confirm_candidates(
+            &snap.scan.directives,
+            &snap.lockfile,
+            source_scope.as_ref(),
+            normalized_target.as_ref(),
+        );
         snap.evidence
             .prewarm(candidates.iter().map(|(dir, _)| *dir));
 
@@ -327,16 +323,20 @@ impl ClaimLockEngine {
 
     /// Finds all live directives referencing `target_query`, using hierarchical containment unless `exact` is true.
     pub fn refs(&self, target_query: &str, exact: bool) -> Result<Vec<RefMatch>, ClaimLockError> {
+        let (config, lockfile, mounts) = self.load_repo_meta()?;
         let (norm_path, phys_path, query_sel) =
-            resolve_cli_target(&self.repo_root, &self.cwd, target_query)?;
-        if norm_path.is_empty() && (exact || query_sel.is_some()) {
+            resolve_cli_target(&self.repo_root, &self.cwd, &mounts, target_query)?;
+        if (norm_path.is_empty() || is_bare_mount_root(&mounts, &norm_path))
+            && (exact || query_sel.is_some())
+        {
             return Err(ClaimLockError::invalid_target(
                 target_query,
                 "target path resolves to repository root",
             ));
         }
 
-        let mut snap = RepoSnapshot::load(&self.repo_root)?;
+        let mut snap =
+            RepoSnapshot::load_with_loaded_meta(&self.repo_root, config, lockfile, mounts, None)?;
         let matching_dirs: Vec<(&Directive, String)> = snap
             .scan
             .directives
@@ -455,6 +455,35 @@ fn directive_matches_ref_query(
         }
     }
     false
+}
+
+fn collect_confirm_candidates<'a>(
+    directives: &'a [Directive],
+    lockfile: &Lockfile,
+    source_scope: Option<&PathScope>,
+    normalized_target: Option<&scope::TargetFilter>,
+) -> Vec<(&'a Directive, BindingKey)> {
+    directives
+        .iter()
+        .filter_map(|dir| {
+            if !matches_optional_scope(&dir.source, source_scope) {
+                return None;
+            }
+            let target = dir.target();
+            if normalized_target
+                .is_some_and(|tf| !tf.matches(&target, dir.resolved_target().as_deref()))
+            {
+                return None;
+            }
+            let key = BindingKey {
+                source: dir.source.clone(),
+                target,
+                slice: dir.slice,
+                id: dir.id.clone(),
+            };
+            lockfile.bindings().contains_key(&key).then_some((dir, key))
+        })
+        .collect()
 }
 
 fn evaluate_check_directives(

@@ -1723,3 +1723,87 @@ fn test_js_ts_pass46_simple_catch_annex_b_ambiguous_vs_destructuring_and_assign_
         .unwrap_or_else(|e| panic!("expected '{}' to stay cleanly locked, got {e:?}", safe.1));
     }
 }
+
+#[test]
+fn test_ts_named_reexports_namespace_reexports_and_local_aliases() {
+    // Arrange: barrel file with named re-exports, type re-exports, namespace re-export,
+    // local aliased export, and a local function re-exported unaliased (must stay unambiguous).
+    let dir = TempDir::new().unwrap();
+    fs::write(
+        dir.path().join("index.ts"),
+        concat!(
+            "export type { BuiltinReporterName, Reporter as PublicReporter } from './reporters';\n",
+            "export { defaultReporter } from './default';\n",
+            "export * as Reporters from './reporters';\n",
+            "function internalHelper() { return 1; }\n",
+            "export { internalHelper as publicHelper };\n",
+            "function localOnly() { return 2; }\n",
+            "export { localOnly };\n",
+        ),
+    )
+    .unwrap();
+    let mut reg = ExtractorRegistry::new();
+
+    // Act & Assert: named, aliased, type, and namespace re-exports resolve with source + deps
+    let type_reexp = reg
+        .extract(
+            dir.path(),
+            "index.ts",
+            Some("BuiltinReporterName"),
+            SliceKind::Signature,
+        )
+        .unwrap();
+    assert!(
+        type_reexp
+            .snapshot
+            .as_deref()
+            .unwrap()
+            .contains("./reporters")
+    );
+    let aliased_deps = reg
+        .extract(
+            dir.path(),
+            "index.ts",
+            Some("PublicReporter"),
+            SliceKind::Deps,
+        )
+        .unwrap();
+    assert_eq!(aliased_deps.canonical, "import:./reporters.Reporter");
+
+    let value_reexp = reg
+        .extract(
+            dir.path(),
+            "index.ts",
+            Some("defaultReporter"),
+            SliceKind::Exists,
+        )
+        .unwrap();
+    assert_eq!(value_reexp.canonical, "exists");
+
+    let ns_deps = reg
+        .extract(dir.path(), "index.ts", Some("Reporters"), SliceKind::Deps)
+        .unwrap();
+    assert_eq!(ns_deps.canonical, "import:./reporters");
+
+    let local_alias = reg
+        .extract(
+            dir.path(),
+            "index.ts",
+            Some("publicHelper"),
+            SliceKind::Signature,
+        )
+        .unwrap();
+    assert!(
+        local_alias
+            .snapshot
+            .as_deref()
+            .unwrap()
+            .contains("internalHelper as publicHelper")
+    );
+
+    // Local unaliased `export { localOnly }` must not cause AMBIGUOUS_TARGET
+    let local_only = reg
+        .extract(dir.path(), "index.ts", Some("localOnly"), SliceKind::Body)
+        .unwrap();
+    assert!(local_only.snapshot.as_deref().unwrap().contains("return 2"));
+}

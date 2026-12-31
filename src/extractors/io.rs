@@ -1,11 +1,11 @@
 use std::ffi::OsStr;
 use std::fs::{self, File, Metadata};
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::config::{
-    ResolvedExtractionTarget, VerifiedDirCache, is_symlink_open_error, open_regular_nofollow,
-    resolve_target_for_extraction_with_cache,
+    RepoMounts, ResolvedExtractionTarget, VerifiedDirCache, is_symlink_open_error,
+    open_regular_nofollow, resolve_target_for_extraction_with_mounts,
 };
 use crate::errors::ClaimLockError;
 use crate::extractors::make_evidence;
@@ -13,11 +13,18 @@ use crate::models::{CompactEvidence, EvidenceResult};
 
 pub(super) fn resolve_extract_target(
     canonical_root: &Path,
+    mounts: &RepoMounts,
     rel_path: &str,
     selector: Option<&str>,
     dir_cache: Option<&VerifiedDirCache>,
-) -> Result<ResolvedExtractionTarget, ClaimLockError> {
-    let resolved = resolve_target_for_extraction_with_cache(canonical_root, rel_path, dir_cache)?;
+) -> Result<(ResolvedExtractionTarget, PathBuf), ClaimLockError> {
+    let (resolved, effective_root) = resolve_target_for_extraction_with_mounts(
+        canonical_root,
+        mounts,
+        rel_path,
+        selector,
+        dir_cache,
+    )?;
     if resolved.broken_traversal || resolved.case_mismatch {
         let label = crate::models::format_target(resolved.rel_posix.as_str(), selector);
         let detail = if resolved.case_mismatch {
@@ -27,7 +34,7 @@ pub(super) fn resolve_extract_target(
         };
         return Err(ClaimLockError::broken_target(label, detail));
     }
-    Ok(resolved)
+    Ok((resolved, effective_root))
 }
 
 pub(super) fn check_regular_file_exists_compact(
@@ -120,6 +127,41 @@ pub(super) fn read_utf8_normalized_with_limit(
     }
     let text = String::from_utf8(bytes).map_err(|_| broken("target file is not valid UTF-8"))?;
     Ok(normalize_newlines(text))
+}
+
+pub(crate) fn truncate_snapshot(text: &str, max_lines: usize, max_bytes: usize) -> (String, bool) {
+    if max_lines == 0 {
+        return (String::new(), true);
+    }
+    let scan_end = text.len().min(max_bytes.saturating_add(1));
+    let mut truncated = false;
+    let mut end = text.len();
+    if let Some(nl_pos) =
+        memchr::memchr_iter(b'\n', &text.as_bytes()[..scan_end]).nth(max_lines - 1)
+    {
+        truncated = true;
+        end = nl_pos;
+    }
+
+    if end > max_bytes {
+        truncated = true;
+        let mut cut = max_bytes;
+        while cut > 0 && !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        if text.as_bytes().get(cut) != Some(&b'\n')
+            && let Some(last_nl) = text[..cut].rfind('\n')
+            && !text[..last_nl].trim().is_empty()
+        {
+            cut = last_nl;
+            if cut > 0 && text.as_bytes()[cut - 1] == b'\r' {
+                cut -= 1;
+            }
+        }
+        end = cut;
+    }
+
+    (text[..end].to_owned(), truncated)
 }
 
 pub(crate) fn normalize_newlines(text: String) -> String {

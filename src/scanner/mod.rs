@@ -4,6 +4,7 @@ mod csharp_strings;
 mod directive;
 mod generic_strings;
 mod markdown;
+mod markdown_claims;
 mod mdx;
 mod multiline_scan;
 mod php_strings;
@@ -28,7 +29,7 @@ use memchr::memmem;
 use rayon::prelude::*;
 
 use crate::config::{
-    VerifiedDirCache, is_symlink_open_error, open_regular_nofollow,
+    RepoMounts, VerifiedDirCache, is_symlink_open_error, open_regular_nofollow,
     resolve_walked_repo_path_with_meta,
 };
 use crate::errors::ClaimLockError;
@@ -40,7 +41,7 @@ use self::comments::{scan_generic_comments, scan_treesitter_comments};
 #[cfg(test)]
 use self::directive::{MAX_CLAIM_TEXT_BYTES, MAX_SELECTOR_BYTES};
 use self::directive::{
-    make_dir_error, parse_directive_body_with_root, strip_claimlock_prefix, truncate_claim_text,
+    make_dir_error, parse_directive_body_with_mounts, strip_claimlock_prefix, truncate_claim_text,
 };
 use self::markdown::{
     is_html_path, is_mdx_path, is_xml_path, scan_html_or_xml, scan_markdown_or_mdx,
@@ -78,11 +79,19 @@ pub(crate) fn scan_repo_with_limit(
     }
     let canonical_root = crate::config::canonicalize_repo_root(repo_root)?;
     let dir_cache = VerifiedDirCache::new();
-    scan_repo_with_limit_and_cache(&canonical_root, rel_paths, max_file_bytes, &dir_cache)
+    let mounts = RepoMounts::default();
+    scan_repo_with_mounts_and_cache(
+        &canonical_root,
+        &mounts,
+        rel_paths,
+        max_file_bytes,
+        &dir_cache,
+    )
 }
 
-pub(crate) fn scan_repo_with_limit_and_cache(
+pub(crate) fn scan_repo_with_mounts_and_cache(
     canonical_root: &Path,
+    mounts: &RepoMounts,
     rel_paths: &[String],
     max_file_bytes: usize,
     dir_cache: &VerifiedDirCache,
@@ -94,6 +103,7 @@ pub(crate) fn scan_repo_with_limit_and_cache(
     let scan_one = |rel_path: &String| {
         scan_file_with_root(
             canonical_root,
+            mounts,
             rel_path,
             max_file_bytes,
             &finder,
@@ -211,6 +221,7 @@ fn open_regular_scan_file(
 
 fn scan_file_with_root(
     canonical_root: &Path,
+    mounts: &RepoMounts,
     rel_path: &str,
     max_file_bytes: usize,
     finder: &memmem::Finder<'_>,
@@ -267,6 +278,7 @@ fn scan_file_with_root(
 
     Ok(finalize_scan(
         canonical_root,
+        mounts,
         &norm_rel,
         raw_directives,
         dir_cache,
@@ -339,6 +351,7 @@ fn read_up_to<R: Read>(reader: &mut R, buf: &mut [u8]) -> std::io::Result<usize>
 
 fn finalize_scan(
     canonical_root: &Path,
+    mounts: &RepoMounts,
     source: &str,
     mut raw_directives: Vec<RawDirective>,
     dir_cache: Option<&VerifiedDirCache>,
@@ -360,9 +373,10 @@ fn finalize_scan(
     }
 
     for raw in raw_directives {
-        match parse_directive_body_with_root(
+        match parse_directive_body_with_mounts(
             &raw.body,
             canonical_root,
+            mounts,
             source,
             raw.line,
             raw.claim_text,

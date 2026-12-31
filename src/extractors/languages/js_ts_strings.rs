@@ -1,3 +1,4 @@
+#[cfg(test)]
 pub(super) fn is_js_default_export_name(raw: &str) -> bool {
     decode_js_string_literal(raw) == "default"
 }

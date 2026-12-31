@@ -2,6 +2,7 @@ mod containment;
 mod gitignore;
 mod global_gitignore;
 mod paths;
+mod repos;
 mod walk;
 
 #[cfg(test)]
@@ -24,15 +25,23 @@ use crate::extractors::structured::{TomlPrescanLimits, parse_bounded_toml};
 use crate::lockfile::LOCKFILE_NAME;
 use crate::models::{Config, MAX_ALLOWED_FILE_BYTES};
 
-#[cfg(test)]
-pub(crate) use self::paths::resolve_directive_target_with_cache;
 pub(crate) use self::paths::{
     ResolvedExtractionTarget, ResolvedTargetPaths, canonicalize_repo_root, normalize_cli_path,
-    normalize_cli_path_with_physical, path_has_dir_prefix, resolve_directive_target_with_hops,
-    resolve_safe_cli_repo_path, resolve_target_for_extraction_with_cache,
+    normalize_cli_path_with_physical, path_has_dir_prefix, resolve_safe_cli_repo_path,
     resolve_walked_repo_path_with_meta,
 };
 use self::paths::{is_git_segment, normalize_platform_path, path_to_posix};
+#[cfg(test)]
+pub(crate) use self::paths::{
+    resolve_directive_target_with_cache, resolve_target_for_extraction_with_cache,
+};
+#[cfg(target_os = "macos")]
+pub(crate) use self::repos::resolve_mount_fs_path;
+pub(crate) use self::repos::{
+    RepoMounts, alias_env_var_name, collect_mount_git_changed_files, is_bare_mount_root,
+    normalize_cli_mount_path, probe_existing_mount_target, resolve_directive_target_with_mounts,
+    resolve_target_for_extraction_with_mounts, validate_repo_alias,
+};
 pub(crate) use self::walk::{list_git_changed_files, list_repo_files_scoped};
 
 pub(crate) const CONFIG_FILE_NAME: &str = ".claimlock.toml";
@@ -46,7 +55,7 @@ const MAX_RESOLVED_CACHE_BYTES: usize = 16 * 1024 * 1024;
 
 pub(super) type CachedTargetErr = (String, Vec<String>);
 type ResolvedTargetMap = HashMap<(PathBuf, String), Result<ResolvedTargetPaths, CachedTargetErr>>;
-type PrefixCacheMap = HashMap<PathBuf, Result<CachedPrefixState, CachedTargetErr>>;
+type PrefixCacheMap = HashMap<(PathBuf, PathBuf), Result<CachedPrefixState, CachedTargetErr>>;
 #[cfg(any(target_os = "macos", windows))]
 type DirEntryNamesMap = HashMap<PathBuf, Arc<DirEntryNames>>;
 
@@ -153,31 +162,33 @@ impl VerifiedDirCache {
 
     pub(super) fn get_dir_prefix(
         &self,
-        path: &Path,
+        canonical_root: &Path,
+        logical_prefix: &Path,
     ) -> Option<Result<CachedPrefixState, CachedTargetErr>> {
-        self.dir_prefixes[Self::shard_index(path)]
+        self.dir_prefixes[Self::shard_index(logical_prefix)]
             .read()
             .ok()?
-            .get(path)
+            .get(&(canonical_root.to_path_buf(), logical_prefix.to_path_buf()))
             .cloned()
     }
 
     pub(super) fn insert_dir_prefix(
         &self,
+        canonical_root: &Path,
         logical_prefix: PathBuf,
         depth: usize,
         state: Result<CachedPrefixState, CachedTargetErr>,
     ) {
         let shard = &self.dir_prefixes[Self::shard_index(&logical_prefix)];
-        if shard
-            .read()
-            .is_ok_and(|guard| guard.contains_key(&logical_prefix))
-        {
+        let key = (canonical_root.to_path_buf(), logical_prefix);
+        if shard.read().is_ok_and(|guard| guard.contains_key(&key)) {
             return;
         }
-        let approx = logical_prefix
+        let approx = key
+            .0
             .as_os_str()
             .len()
+            .saturating_add(key.1.as_os_str().len())
             .saturating_add(match &state {
                 Ok(s) => s
                     .cur
@@ -195,9 +206,9 @@ impl VerifiedDirCache {
         }
         if let Ok(mut guard) = shard.write()
             && guard.len() < MAX_VERIFIED_DIR_CACHE_ENTRIES_PER_SHARD
-            && !guard.contains_key(&logical_prefix)
+            && !guard.contains_key(&key)
         {
-            guard.insert(logical_prefix, state);
+            guard.insert(key, state);
             self.max_prefix_depth.fetch_max(depth, Ordering::Release);
         } else {
             self.cached_bytes.fetch_sub(approx, Ordering::Relaxed);
@@ -352,21 +363,76 @@ pub(super) fn load_dir_entry_names(dir: &Path) -> Option<DirEntryNames> {
     Some(names)
 }
 
+fn is_submodule_gitfile(git_path: &Path) -> bool {
+    let Ok(Some(raw)) = read_bounded_regular_string(git_path, 4096) else {
+        return false;
+    };
+    let Some(gitdir) = raw
+        .lines()
+        .next()
+        .and_then(|line| line.trim().strip_prefix("gitdir:"))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return false;
+    };
+    // Linked git worktrees always contain a `commondir` file inside their gitdir; submodules do not.
+    if let Some(base_dir) = git_path.parent() {
+        let resolved = if Path::new(gitdir).is_absolute() {
+            PathBuf::from(gitdir)
+        } else {
+            base_dir.join(gitdir)
+        };
+        if fs::symlink_metadata(resolved.join("commondir")).is_ok() {
+            return false;
+        }
+    }
+    let normalized = gitdir.replace('\\', "/");
+    let Some(after_git) = normalized
+        .rsplit_once("/.git/")
+        .map(|(_, tail)| tail)
+        .or_else(|| normalized.strip_prefix(".git/"))
+    else {
+        return false;
+    };
+    let mut last_kind: Option<&str> = None;
+    let mut has_child_after_kind = false;
+    for seg in after_git.split('/').filter(|s| !s.is_empty()) {
+        if matches!(seg, "modules" | "worktrees") {
+            last_kind = Some(seg);
+            has_child_after_kind = false;
+        } else if last_kind.is_some() {
+            has_child_after_kind = true;
+        }
+    }
+    last_kind == Some("modules") && has_child_after_kind
+}
+
 pub(crate) fn find_repo_root(start: &Path) -> PathBuf {
     let base = if start.is_file() {
         start.parent().unwrap_or(start)
     } else {
         start
     };
+    let mut first_git_root: Option<PathBuf> = None;
     for ancestor in base.ancestors() {
-        if fs::symlink_metadata(ancestor.join(".git")).is_ok()
-            || fs::symlink_metadata(ancestor.join(CONFIG_FILE_NAME)).is_ok()
+        if fs::symlink_metadata(ancestor.join(CONFIG_FILE_NAME)).is_ok()
             || fs::symlink_metadata(ancestor.join(LOCKFILE_NAME)).is_ok()
         {
             return ancestor.to_path_buf();
         }
+        let git_path = ancestor.join(".git");
+        if let Ok(meta) = fs::symlink_metadata(&git_path) {
+            if meta.file_type().is_file() && is_submodule_gitfile(&git_path) {
+                if first_git_root.is_none() {
+                    first_git_root = Some(ancestor.to_path_buf());
+                }
+                continue;
+            }
+            return first_git_root.unwrap_or_else(|| ancestor.to_path_buf());
+        }
     }
-    base.to_path_buf()
+    first_git_root.unwrap_or_else(|| base.to_path_buf())
 }
 
 pub(crate) fn load_config(repo_root: &Path) -> Result<Config, ClaimLockError> {
@@ -384,6 +450,28 @@ pub(crate) fn load_config(repo_root: &Path) -> Result<Config, ClaimLockError> {
             "invalid {}: scan.max_file_bytes must be between 1 and {MAX_ALLOWED_FILE_BYTES} bytes",
             path.display()
         )));
+    }
+    let mut seen_env_vars: HashMap<String, String> = HashMap::new();
+    for (alias, entry) in &cfg.repos {
+        validate_repo_alias(alias).map_err(|msg| {
+            ClaimLockError::Config(format!(
+                "invalid {}: [repos] alias '{alias}': {msg}",
+                path.display()
+            ))
+        })?;
+        if entry.path().trim().is_empty() {
+            return Err(ClaimLockError::Config(format!(
+                "invalid {}: [repos] entry '{alias}' path must not be empty",
+                path.display()
+            )));
+        }
+        let env_var = alias_env_var_name(alias);
+        if let Some(prev) = seen_env_vars.insert(env_var.clone(), alias.clone()) {
+            return Err(ClaimLockError::Config(format!(
+                "invalid {}: [repos] aliases '{prev}' and '{alias}' map to the same override env var '{env_var}'",
+                path.display()
+            )));
+        }
     }
     Ok(cfg)
 }
