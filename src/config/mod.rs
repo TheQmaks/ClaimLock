@@ -25,16 +25,16 @@ use crate::extractors::structured::{TomlPrescanLimits, parse_bounded_toml};
 use crate::lockfile::LOCKFILE_NAME;
 use crate::models::{Config, MAX_ALLOWED_FILE_BYTES};
 
+#[cfg(test)]
+pub(crate) use self::paths::resolve_directive_target_with_cache;
+#[cfg(all(test, unix))]
+pub(crate) use self::paths::resolve_target_for_extraction_with_cache;
 pub(crate) use self::paths::{
     ResolvedExtractionTarget, ResolvedTargetPaths, canonicalize_repo_root, normalize_cli_path,
     normalize_cli_path_with_physical, path_has_dir_prefix, resolve_safe_cli_repo_path,
     resolve_walked_repo_path_with_meta,
 };
 use self::paths::{is_git_segment, normalize_platform_path, path_to_posix};
-#[cfg(test)]
-pub(crate) use self::paths::{
-    resolve_directive_target_with_cache, resolve_target_for_extraction_with_cache,
-};
 #[cfg(target_os = "macos")]
 pub(crate) use self::repos::resolve_mount_fs_path;
 pub(crate) use self::repos::{
